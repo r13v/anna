@@ -1,0 +1,11 @@
+{
+  "manifest_version": 2,
+  "name": "Anna",
+  "version": "0.1.0",
+  "description": "Select elements in Safari for your Anna review.",
+  "permissions": ["nativeMessaging", "http://*/*", "https://*/*"],
+  "background": {
+    "scripts": ["background.js"],
+    "persistent": true
+  }
+}

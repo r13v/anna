@@ -1,0 +1,26 @@
+import Foundation
+
+enum ChromeWire {
+    static let host = "com.r13v.anna.chrome"
+    static let maxMessageSize = 48 * 1024 * 1024
+    static let directory = URL.temporaryDirectory.appending(path: "AnnaChrome", directoryHint: .isDirectory)
+    static let socket = directory.appending(path: "host.sock").path(percentEncoded: false)
+
+    struct Command: Codable {
+        let type: String
+        let id: UUID
+    }
+
+    static func length(of header: Data) -> Int? {
+        guard header.count == 4 else { return nil }
+        let size = header.enumerated().reduce(0) { $0 | (Int($1.element) << (8 * $1.offset)) }
+        return (1...maxMessageSize).contains(size) ? size : nil
+    }
+
+    static func frame(_ payload: Data) -> Data {
+        var length = UInt32(payload.count).littleEndian
+        var result = withUnsafeBytes(of: &length) { Data($0) }
+        result.append(payload)
+        return result
+    }
+}

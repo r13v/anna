@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Anna",
+  "version": "0.1.0",
+  "description": "Select browser elements for your Anna review.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5GcL7J4uYvbzGsvPu/sf9TqmEsCTgEdfzbJ51EM41qoekSd8qLmrdcTNzvvFz133ykXK5H38YpmNhpu6inBMHwpx7fx4w8JXIZBRpdUB/3bhLt4IoZCHX/2KpGQsQux7oggPNH4tIRUDo0jlk4vh2H5i1syZI6HqoJa2DT0uqZPUdAgJlfLgUhhpDSpBUURjt5l2nNMBULzOQ2ZgS1557jqlzmV0ctsUYr4PxcUp2bR9AMgp74FNvUXXT+U5SF+IX2qoh8ZVPasRQn6AfEKO3FRSBGC1YeSoDgGyWOzheupqyhkaFGQjRFaLpofFfPd7r5todzoeFrIZqNFbrTDlnwIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "scripting",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
+}
