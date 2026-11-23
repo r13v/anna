@@ -20,13 +20,13 @@ final class ChromeBridge {
             throw AnnaError.message("Anna’s Chrome socket directory must be private to this user.")
         }
         let lockPath = ChromeWire.directory.appending(path: "lock").path(percentEncoded: false)
-        let fd = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw AnnaError.message("Could not open Anna’s Chrome socket lock.") }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
-            close(fd)
+        let lockDescriptor = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard lockDescriptor >= 0 else { throw AnnaError.message("Could not open Anna’s Chrome socket lock.") }
+        guard flock(lockDescriptor, LOCK_EX | LOCK_NB) == 0 else {
+            close(lockDescriptor)
             throw AnnaError.message("Another Anna instance owns the Chrome connection.")
         }
-        lock = fd
+        lock = lockDescriptor
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .unix(path: ChromeWire.socket)
         do {

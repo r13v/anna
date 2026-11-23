@@ -1,0 +1,21 @@
+excluded:
+  - .build
+
+identifier_name:
+  excluded:
+    - id
+    - x
+    - y
+
+file_length:
+  warning: 700
+  error: 800
+type_body_length:
+  warning: 350
+  error: 400
+function_body_length:
+  warning: 100
+  error: 120
+function_parameter_count:
+  warning: 6
+  error: 8

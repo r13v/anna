@@ -40,7 +40,8 @@ enum BrowserCapture {
             (payload[name] as? String).map { String($0.prefix(500)) }
         }
         let capture = Capture(app: app, title: field("title"), url: url.absoluteString,
-                       role: field("role"), label: field("label"), selector: field("selector"), selectedText: field("selectedText"),
+                       role: field("role"), label: field("label"), selector: field("selector"),
+                       selectedText: field("selectedText"),
                        contextNote: field("contextNote"),
                        frame: frame, click: click, png: png, capturedAt: Date())
         return (capture, position)

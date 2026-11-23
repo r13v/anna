@@ -13,9 +13,9 @@ Anna собирает заметки о живом интерфейсе macOS, S
 Чтобы собрать приложение из терминала:
 
 ```sh
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  xcodebuild -project Anna.xcodeproj -scheme Anna -configuration Debug \
-  -derivedDataPath .build/safari-local build
+mise trust
+mise install
+mise run build
 ```
 
 Чтобы запустить сборку:
@@ -53,14 +53,10 @@ open .build/safari-local/Build/Products/Debug/Anna.app
 ## Проверки
 
 ```sh
-node --test --test-reporter=dot Tests/*background.test.js
-mkdir -p .build
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  xcrun swiftc Shared/Review.swift Tests/ReviewStoreChecks.swift -o .build/review-store-checks
-.build/review-store-checks
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  xcrun swiftc Shared/Review.swift Shared/BrowserCapture.swift Shared/SafariExchange.swift \
-    Safari/SafariWebExtensionHandler.swift Tests/SafariExchangeChecks.swift \
-    -o .build/safari-exchange-checks
-.build/safari-exchange-checks
+mise run verify
 ```
+
+По отдельности доступны `mise run biome`, `mise run knip`, `mise run swiftlint`,
+`mise run periphery` и `mise run test`. `mise run biome:fix` применяет безопасные
+автоисправления Biome, `mise run swiftlint:fix` исправляет стиль Swift. Periphery
+анализирует схему **Anna** со сборкой без подписи.

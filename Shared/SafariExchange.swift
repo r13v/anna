@@ -44,7 +44,8 @@ enum SafariExchange {
                 connection.send(content: message, completion: .contentProcessed { error in
                     if let error { finish(error); return }
                     connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { data, _, _, error in
-                        finish(error ?? (data == Data([1]) ? nil : AnnaError.message("Anna rejected the Safari capture.")))
+                        let rejection = data == Data([1]) ? nil : AnnaError.message("Anna rejected the Safari capture.")
+                        finish(error ?? rejection)
                     }
                 })
             case .failed(let error):

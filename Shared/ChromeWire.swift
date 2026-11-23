@@ -1,7 +1,6 @@
 import Foundation
 
 enum ChromeWire {
-    static let host = "com.r13v.anna.chrome"
     static let maxMessageSize = 48 * 1024 * 1024
     static let directory = URL.temporaryDirectory.appending(path: "AnnaChrome", directoryHint: .isDirectory)
     static let socket = directory.appending(path: "host.sock").path(percentEncoded: false)

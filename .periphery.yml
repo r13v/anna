@@ -1,0 +1,4 @@
+project: Anna.xcodeproj
+schemes:
+  - Anna
+retain_encodable_properties: true

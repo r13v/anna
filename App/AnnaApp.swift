@@ -157,7 +157,7 @@ final class AnnaApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return app?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : app
     }
 
-    @objc private func activated(_ notification: Notification) {
+    @objc private func activated(_: Notification) {
         if let app = externalApp(), app.activationPolicy == .regular { review.lastApp = app }
     }
 
@@ -444,13 +444,15 @@ final class Review: ObservableObject {
         guard AXIsProcessTrusted() else {
             let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
             _ = AXIsProcessTrustedWithOptions(options)
-            throw AnnaError.message("Allow Anna in System Settings → Privacy & Security → Accessibility, then try again.")
+            throw AnnaError.message(
+                "Allow Anna in System Settings → Privacy & Security → Accessibility, then try again."
+            )
         }
         let picker = NativePicker(source: source, toolbarHit: { [weak self] point in
             self?.toolbarHit?(point) ?? false
-        }) { [weak self] target in
+        }, finish: { [weak self] target in
             self?.finishNative(id, target: target, source: source)
-        }
+        })
         try picker.start()
         self.picker = picker
         selectionPhase = .selecting
@@ -490,8 +492,7 @@ final class Review: ObservableObject {
         chrome.failed = { [weak self] error in
             self?.status = "Chrome connection failed. \(error.localizedDescription)"
         }
-        do { try chrome.start() }
-        catch { status = error.localizedDescription }
+        do { try chrome.start() } catch { status = error.localizedDescription }
     }
 
     func stopChrome() { chrome.stop() }
@@ -530,7 +531,9 @@ final class Review: ObservableObject {
     }
 
     private func selectInSafari(_ id: UUID) async throws {
-        let state = try await SFSafariExtensionManager.stateOfSafariExtension(withIdentifier: SafariExchange.extensionID)
+        let state = try await SFSafariExtensionManager.stateOfSafariExtension(
+            withIdentifier: SafariExchange.extensionID
+        )
         guard request == id else { return }
         guard state.isEnabled else {
             throw AnnaError.message("Enable Anna under Safari Settings → Extensions, then try again.")
@@ -563,7 +566,9 @@ final class Review: ObservableObject {
         listener.start(queue: .main)
         try await Task.sleep(for: .seconds(5))
         guard selectionPhase == .selecting else {
-            selectionFailed(id, "Safari did not start element selection. Check that Anna is enabled and has access to this page.")
+            selectionFailed(
+                id, "Safari did not start element selection. Check that Anna is enabled and has access to this page."
+            )
             return
         }
         try await Task.sleep(for: .seconds(55))
@@ -598,9 +603,12 @@ final class Review: ObservableObject {
     }
 
     private func safariRequestStop(_ id: UUID) {
-        guard !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari").isEmpty else { return }
-        SFSafariApplication.dispatchMessage(withName: "anna-stop", toExtensionWithIdentifier: SafariExchange.extensionID,
-                                            userInfo: ["id": id.uuidString], completionHandler: nil)
+        let safari = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari")
+        guard !safari.isEmpty else { return }
+        SFSafariApplication.dispatchMessage(
+            withName: "anna-stop", toExtensionWithIdentifier: SafariExchange.extensionID,
+            userInfo: ["id": id.uuidString], completionHandler: nil
+        )
     }
 
     private func selectionFailed(_ id: UUID, _ message: String) {
@@ -644,8 +652,11 @@ final class Review: ObservableObject {
     }
 
     func pruneExports() {
-        do { try store.pruneExports() }
-        catch { status = "Could not remove expired exports. \(error.localizedDescription)" }
+        do {
+            try store.pruneExports()
+        } catch {
+            status = "Could not remove expired exports. \(error.localizedDescription)"
+        }
     }
 
     private func save(_ draft: [Note]) -> Bool {
@@ -665,7 +676,9 @@ final class Review: ObservableObject {
             let id = try store.export(batch)
             let clipboard = NSPasteboard.general
             clipboard.clearContents()
-            guard clipboard.setString("Run `anna get \(id)` to read my UI review. Open the PNGs at the listed paths and review the notes in order.", forType: .string)
+            let prompt = "Run `anna get \(id)` to read my UI review. "
+                + "Open the PNGs at the listed paths and review the notes in order."
+            guard clipboard.setString(prompt, forType: .string)
             else { throw AnnaError.message("Could not copy the agent prompt.") }
             status = "Copied · anna get \(id)"
         } catch {

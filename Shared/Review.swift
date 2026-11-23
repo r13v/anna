@@ -26,10 +26,10 @@ struct Capture: Codable {
     let role: String?
     let label: String?
     let selector: String?
-    var selectedText: String? = nil
-    var contextNote: String? = nil
+    var selectedText: String?
+    var contextNote: String?
     let frame: Frame
-    var click: CGPoint? = nil
+    var click: CGPoint?
     let png: Data
     let capturedAt: Date
 
@@ -86,7 +86,9 @@ private extension Capture {
 }
 
 enum CaptureAnnotation {
-    static func draw(in canvas: CGContext, bounds: CGRect, target: CGRect, point: CGPoint?, number: Int, scale: CGFloat) {
+    static func draw(
+        in canvas: CGContext, bounds: CGRect, target: CGRect, point: CGPoint?, number: Int, scale: CGFloat
+    ) {
         let blue = CGColor(red: 0.12, green: 0.48, blue: 0.92, alpha: 1)
         let white = CGColor(gray: 1, alpha: 1)
         canvas.setStrokeColor(blue)
@@ -146,7 +148,9 @@ struct Note: Codable, Identifiable {
 enum AnnaError: LocalizedError {
     case message(String)
     var errorDescription: String? {
-        switch self { case .message(let text): text }
+        switch self {
+        case .message(let text): text
+        }
     }
 }
 
@@ -194,7 +198,8 @@ struct ReviewStore {
     }
 
     func export(_ notes: [Note]) throws -> String {
-        guard !notes.isEmpty, notes.allSatisfy({ !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+        guard !notes.isEmpty,
+              notes.allSatisfy({ !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
             throw AnnaError.message("Write a comment for each capture before exporting.")
         }
         let encoder = JSONEncoder()
@@ -206,8 +211,8 @@ struct ReviewStore {
         let fingerprint = Data(digest.finalize())
         return try withExportLock {
             let active = try removeExports(olderThan: Date().addingTimeInterval(-Self.retention))
-            for folder in active {
-                if try matchesExport(folder, fingerprint: fingerprint) { return folder.lastPathComponent }
+            for folder in active where try matchesExport(folder, fingerprint: fingerprint) {
+                return folder.lastPathComponent
             }
             let id = try nextExportNumber()
             let staging = exports.appending(path: ".\(id)")
@@ -302,10 +307,10 @@ struct ReviewStore {
     private func withExportLock<T>(_ body: () throws -> T) throws -> T {
         try makePrivateDirectory(exports)
         let path = root.appending(path: "ExportLock").path(percentEncoded: false)
-        let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-        defer { close(fd) }
-        guard flock(fd, LOCK_EX) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let lockDescriptor = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        guard lockDescriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { close(lockDescriptor) }
+        guard flock(lockDescriptor, LOCK_EX) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         return try body()
     }
 

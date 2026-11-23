@@ -1,0 +1,9 @@
+{
+	"$schema": "https://unpkg.com/knip@6/schema.json",
+	"entry": [
+		"Chrome/background.js",
+		"Safari/background.js",
+		"Safari/picker.js",
+		"Tests/*.test.{js,ts}"
+	]
+}

@@ -55,7 +55,8 @@ struct ChromeBridgeChecks {
             "click": ["x": 0.3, "y": 0.35],
             "anchor": ["x": 70, "y": 90], "image": "data:image/png;base64," + capturePNG
         ]
-        try input.fileHandleForWriting.write(contentsOf: ChromeWire.frame(JSONSerialization.data(withJSONObject: reply)))
+        let replyData = try JSONSerialization.data(withJSONObject: reply)
+        try input.fileHandleForWriting.write(contentsOf: ChromeWire.frame(replyData))
         for _ in 0..<100 {
             if received != nil { break }
             try await Task.sleep(for: .milliseconds(15))

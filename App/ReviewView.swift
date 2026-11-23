@@ -39,8 +39,11 @@ struct ReviewView: View {
                             Toggle("Include note \(index + 1) in export", isOn: Binding(
                                 get: { !excludedFromExport.contains(note.id) },
                                 set: { included in
-                                    if included { excludedFromExport.remove(note.id) }
-                                    else { excludedFromExport.insert(note.id) }
+                                    if included {
+                                        excludedFromExport.remove(note.id)
+                                    } else {
+                                        excludedFromExport.insert(note.id)
+                                    }
                                 }
                             ))
                             .toggleStyle(.checkbox)
@@ -217,7 +220,8 @@ private struct ReviewRow: View {
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Note \(number), \(note.text.isEmpty ? "Add a comment" : note.text), \(note.capture.sourceLabel)")
+        .accessibilityLabel("Note \(number), \(note.text.isEmpty ? "Add a comment" : note.text), "
+            + note.capture.sourceLabel)
         .task {
             thumbnail = await Task.detached(priority: .utility) {
                 ReviewPreview(capture: note.capture, maximumPixels: 480)?.image
@@ -321,9 +325,10 @@ private struct ReviewPreview {
         else { return nil }
 
         let bounds = CGRect(x: 0, y: 0, width: bitmap.width, height: bitmap.height)
-        let f = capture.frame
-        let target = CGRect(x: f.x * bounds.width, y: f.y * bounds.height,
-                            width: f.width * bounds.width, height: f.height * bounds.height).intersection(bounds)
+        let frame = capture.frame
+        let target = CGRect(x: frame.x * bounds.width, y: frame.y * bounds.height,
+                            width: frame.width * bounds.width, height: frame.height * bounds.height)
+            .intersection(bounds)
         guard !target.isNull, !target.isEmpty else { return nil }
         let padding = min(max(max(target.width, target.height) * 0.13, bounds.width * 0.025), bounds.width * 0.15)
         let crop = target.insetBy(dx: -padding, dy: -padding).integral.intersection(bounds)
@@ -358,7 +363,9 @@ private struct PreviewCanvas: View {
                     context.withCGContext { canvas in
                         canvas.translateBy(x: 0, y: size.height)
                         canvas.scaleBy(x: 1, y: -1)
-                        CaptureAnnotation.draw(in: canvas, bounds: bounds, target: rect, point: point, number: number, scale: 1)
+                        CaptureAnnotation.draw(
+                            in: canvas, bounds: bounds, target: rect, point: point, number: number, scale: 1
+                        )
                     }
                 }
             }
@@ -384,6 +391,8 @@ final class CommentPanel: NSPanel, NSTextViewDelegate {
     init(finish: @escaping (String?) -> Bool) {
         self.finish = finish
         let scroll = NSTextView.scrollableTextView()
+        // AppKit's text-view factory supplies the document view.
+        // swiftlint:disable:next force_cast
         editor = scroll.documentView as! NSTextView
         super.init(contentRect: CGRect(x: 0, y: 0, width: 360, height: 152),
                    styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],

@@ -9,11 +9,11 @@ struct NativeTarget {
     let title: String?
     let role: String?
     let label: String?
-    var selectedText: String? = nil
-    var contextNote: String? = nil
+    var selectedText: String?
+    var contextNote: String?
     let target: CGRect
     let context: CGRect
-    var click: CGPoint? = nil
+    var click: CGPoint?
 
     @MainActor
     func capture() async throws -> Capture {
@@ -217,11 +217,13 @@ final class NativePicker {
 
     private func axElement(_ value: CFTypeRef?) -> AXUIElement? {
         guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        // swiftlint:disable:next force_cast
         return (value as! AXUIElement)
     }
 
     private func axValue(_ value: CFTypeRef?) -> AXValue? {
         guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        // swiftlint:disable:next force_cast
         return (value as! AXValue)
     }
 
@@ -336,7 +338,6 @@ private final class RegionView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { finish(nil) }
-        else { super.keyDown(with: event) }
+        if event.keyCode == 53 { finish(nil) } else { super.keyDown(with: event) }
     }
 }
