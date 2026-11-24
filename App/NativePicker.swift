@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
@@ -31,12 +32,14 @@ struct NativeTarget {
         let normalizedClick = click.map {
             CGPoint(x: ($0.x - context.minX) / context.width, y: ($0.y - context.minY) / context.height)
         }
-        return Capture(app: app, title: title, url: nil, role: role, label: label, selector: nil,
+        let capture = Capture(app: app, title: title, url: nil, role: role, label: label, selector: nil,
                        selectedText: selectedText, contextNote: contextNote,
                        frame: Frame(x: (target.minX - context.minX) / context.width,
                                     y: (target.minY - context.minY) / context.height,
                                     width: target.width / context.width, height: target.height / context.height),
                        click: normalizedClick, png: data as Data, capturedAt: Date())
+
+        return capture
     }
 }
 
@@ -82,6 +85,7 @@ final class NativePicker {
     private var runSource: CFRunLoopSource?
     private var timer: Timer?
     private var consumeMouseUp = false
+    private let metadataLimit = 500
 
     init(source: NSRunningApplication, toolbarHit: @escaping (CGPoint) -> Bool,
          finish: @escaping (NativeTarget?) -> Void) {
@@ -105,6 +109,7 @@ final class NativePicker {
                 let picker = Unmanaged<NativePicker>.fromOpaque(pointer).takeUnretainedValue()
                 return picker.route(type, point: point, key: key)
             }
+
             return consumed ? nil : Unmanaged.passUnretained(event)
         }, userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
             throw AnnaError.message("Anna could not intercept the selection click. Check Accessibility permissions.")
@@ -137,7 +142,7 @@ final class NativePicker {
             complete(nil)
             return false
         }
-        if type == .keyDown && key == 53 {
+        if type == .keyDown && key == kVK_Escape {
             complete(nil)
             return true
         }
@@ -182,21 +187,30 @@ final class NativePicker {
         let context = (window.flatMap(bounds) ?? target).intersection(display)
         let visible = target.intersection(context)
         guard visible.contains(point) else { return nil }
+
         let role = attribute(hit, kAXRoleAttribute) as? String
         let subrole = attribute(hit, kAXSubroleAttribute) as? String
         let isSecure = subrole == "AXSecureTextField"
-        let label = isSecure ? nil : firstNonempty([
-            attribute(hit, kAXTitleAttribute) as? String,
-            attribute(hit, kAXDescriptionAttribute) as? String,
-            role == kAXStaticTextRole ? attribute(hit, kAXValueAttribute) as? String : nil
-        ])
-        return NativeTarget(app: source.localizedName ?? "Application",
-                            title: window.flatMap { attribute($0, kAXTitleAttribute) as? String },
-                            role: role, label: label,
-                            selectedText: isSecure ? nil : (attribute(hit, kAXSelectedTextAttribute) as? String)
-                                .map { String($0.prefix(500)) },
-                            contextNote: role == nil ? "Accessibility did not return an element role." : nil,
-                            target: visible, context: context, click: point)
+        var label: String?
+        var selectedText: String?
+        if !isSecure {
+            let title = attribute(hit, kAXTitleAttribute) as? String
+            let description = attribute(hit, kAXDescriptionAttribute) as? String
+            let value = role == kAXStaticTextRole ? attribute(hit, kAXValueAttribute) as? String : nil
+            label = firstNonempty([title, description, value])
+            selectedText = (attribute(hit, kAXSelectedTextAttribute) as? String)
+                .map { String($0.prefix(metadataLimit)) }
+        }
+
+        let nativeTarget = NativeTarget(
+            app: source.localizedName ?? "Application",
+            title: window.flatMap { attribute($0, kAXTitleAttribute) as? String },
+            role: role, label: label, selectedText: selectedText,
+            contextNote: role == nil ? "Accessibility did not return an element role." : nil,
+            target: visible, context: context, click: point
+        )
+
+        return nativeTarget
     }
 
     private func bounds(_ element: AXUIElement) -> CGRect? {
@@ -206,12 +220,14 @@ final class NativePicker {
         var extent = CGSize.zero
         guard AXValueGetValue(position, .cgPoint, &point), AXValueGetValue(size, .cgSize, &extent),
               extent.width > 0, extent.height > 0 else { return nil }
+
         return CGRect(origin: point, size: extent)
     }
 
     private func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+
         return value
     }
 
@@ -228,7 +244,7 @@ final class NativePicker {
     }
 
     private func firstNonempty(_ candidates: [String?]) -> String? {
-        candidates.compactMap { $0 }.first { !$0.isEmpty }.map { String($0.prefix(500)) }
+        candidates.compactMap { $0 }.first { !$0.isEmpty }.map { String($0.prefix(metadataLimit)) }
     }
 
     private static var mainHeight: CGFloat { CGDisplayBounds(CGMainDisplayID()).height }
@@ -338,6 +354,6 @@ private final class RegionView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { finish(nil) } else { super.keyDown(with: event) }
+        if event.keyCode == kVK_Escape { finish(nil) } else { super.keyDown(with: event) }
     }
 }

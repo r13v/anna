@@ -349,24 +349,13 @@ private struct PreviewCanvas: View {
     var body: some View {
         GeometryReader { geometry in
             let image = preview.image
-            let target = preview.target
             let scale = min(geometry.size.width / image.size.width, geometry.size.height / image.size.height)
             let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
             ZStack {
                 Image(nsImage: image)
                     .resizable()
                 Canvas { context, size in
-                    let bounds = CGRect(origin: .zero, size: size)
-                    let rect = CGRect(x: target.minX * scale, y: size.height - target.maxY * scale,
-                                      width: target.width * scale, height: target.height * scale)
-                    let point = preview.click.map { CGPoint(x: $0.x * scale, y: size.height - $0.y * scale) }
-                    context.withCGContext { canvas in
-                        canvas.translateBy(x: 0, y: size.height)
-                        canvas.scaleBy(x: 1, y: -1)
-                        CaptureAnnotation.draw(
-                            in: canvas, bounds: bounds, target: rect, point: point, number: number, scale: 1
-                        )
-                    }
+                    drawAnnotation(in: context, size: size, scale: scale)
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -376,6 +365,21 @@ private struct PreviewCanvas: View {
         .background(.quaternary.opacity(0.28), in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.quaternary))
         .accessibilityLabel("Close-up for note \(number)")
+    }
+
+    private func drawAnnotation(in context: GraphicsContext, size: CGSize, scale: CGFloat) {
+        let target = preview.target
+        let bounds = CGRect(origin: .zero, size: size)
+        let rect = CGRect(x: target.minX * scale, y: size.height - target.maxY * scale,
+                          width: target.width * scale, height: target.height * scale)
+        let point = preview.click.map { CGPoint(x: $0.x * scale, y: size.height - $0.y * scale) }
+
+        context.withCGContext { canvas in
+            // The shared PNG renderer uses a bottom-left origin.
+            canvas.translateBy(x: 0, y: size.height)
+            canvas.scaleBy(x: 1, y: -1)
+            CaptureAnnotation.draw(in: canvas, bounds: bounds, target: rect, point: point, number: number, scale: 1)
+        }
     }
 }
 
@@ -485,4 +489,79 @@ final class CommentPanel: NSPanel, NSTextViewDelegate {
     }
 
     @objc private func cancel() { _ = finish(nil) }
+}
+
+extension Review.SelectionPhase {
+    var label: String {
+        switch self {
+        case .idle: "Anna — select element (⌃⇧A)"
+        case .starting: "Anna — starting element selection"
+        case .selecting: "Anna — ready to annotate"
+        }
+    }
+
+    @MainActor
+    func icon() -> NSImage {
+        let image = NSImage(size: NSSize(width: 20, height: 18), flipped: false) { _ in
+            NSColor.black.setFill()
+            NSColor.black.setStroke()
+            let hair = NSBezierPath()
+            hair.move(to: CGPoint(x: 2, y: 4))
+            hair.curve(to: CGPoint(x: 2, y: 10), controlPoint1: CGPoint(x: 2.8, y: 6),
+                       controlPoint2: CGPoint(x: 2, y: 8))
+            hair.curve(to: CGPoint(x: 7.7, y: 16.5), controlPoint1: CGPoint(x: 2, y: 14.3),
+                       controlPoint2: CGPoint(x: 4.3, y: 16.5))
+            hair.curve(to: CGPoint(x: 13.4, y: 10), controlPoint1: CGPoint(x: 11.5, y: 16.5),
+                       controlPoint2: CGPoint(x: 13.4, y: 13.5))
+            hair.curve(to: CGPoint(x: 13.4, y: 4), controlPoint1: CGPoint(x: 13.4, y: 8),
+                       controlPoint2: CGPoint(x: 12.6, y: 6))
+            hair.line(to: CGPoint(x: 10.9, y: 5))
+            hair.curve(to: CGPoint(x: 10.9, y: 11), controlPoint1: CGPoint(x: 11.8, y: 7.5),
+                       controlPoint2: CGPoint(x: 11.8, y: 9.4))
+            hair.curve(to: CGPoint(x: 7.4, y: 13.4), controlPoint1: CGPoint(x: 9.5, y: 11.3),
+                       controlPoint2: CGPoint(x: 8.3, y: 12.1))
+            hair.curve(to: CGPoint(x: 4.5, y: 11), controlPoint1: CGPoint(x: 6.6, y: 12.4),
+                       controlPoint2: CGPoint(x: 5.6, y: 11.6))
+            hair.curve(to: CGPoint(x: 4.5, y: 5), controlPoint1: CGPoint(x: 3.8, y: 9),
+                       controlPoint2: CGPoint(x: 3.6, y: 7.2))
+            hair.close()
+            hair.fill()
+
+            let face = NSBezierPath()
+            face.move(to: CGPoint(x: 4.3, y: 9))
+            face.curve(to: CGPoint(x: 7.7, y: 4.1), controlPoint1: CGPoint(x: 4.4, y: 6.4),
+                       controlPoint2: CGPoint(x: 5.8, y: 4.1))
+            face.curve(to: CGPoint(x: 11.1, y: 9), controlPoint1: CGPoint(x: 9.6, y: 4.1),
+                       controlPoint2: CGPoint(x: 11, y: 6.4))
+            face.lineWidth = 1.1
+            face.lineCapStyle = .round
+            face.stroke()
+            for x in [5.9, 9.5] {
+                NSBezierPath(ovalIn: CGRect(x: x - 0.53, y: 8.9, width: 1.06, height: 1.06)).fill()
+            }
+
+            if self == .starting {
+                for x in [13.9, 16.3, 18.7] {
+                    NSBezierPath(ovalIn: CGRect(x: x - 0.65, y: 3.1, width: 1.3, height: 1.3)).fill()
+                }
+            } else if self == .selecting {
+                let spark = NSBezierPath()
+                let points: [CGPoint] = [
+                    .init(x: 16.5, y: 12.7), .init(x: 17.4, y: 10.1), .init(x: 20, y: 9.2),
+                    .init(x: 17.4, y: 8.3), .init(x: 16.5, y: 5.7), .init(x: 15.6, y: 8.3),
+                    .init(x: 13, y: 9.2), .init(x: 15.6, y: 10.1)
+                ]
+                spark.move(to: points[0])
+                for point in points.dropFirst() { spark.line(to: point) }
+                spark.close()
+                spark.fill()
+            }
+
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = label
+
+        return image
+    }
 }

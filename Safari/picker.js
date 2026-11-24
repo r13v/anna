@@ -1,18 +1,19 @@
 ;(() => {
 	if (globalThis.annaPickerInstalled) return
+
 	globalThis.annaPickerInstalled = true
+	const metadataLimit = 500
 	let stop
 
 	function selector(element) {
 		const parts = []
 		for (let node = element; node; node = node.parentElement) {
-			if (
-				node.id &&
-				document.querySelectorAll(`#${CSS.escape(node.id)}`).length === 1
-			) {
-				parts.unshift(`#${CSS.escape(node.id)}`)
+			const idSelector = node.id ? `#${CSS.escape(node.id)}` : null
+			if (idSelector && document.querySelectorAll(idSelector).length === 1) {
+				parts.unshift(idSelector)
 				break
 			}
+
 			const tag = CSS.escape(node.localName)
 			const siblings = node.parentElement?.children
 			if (!siblings) {
@@ -22,12 +23,11 @@
 			const peers = Array.from(siblings).filter(
 				(item) => item.localName === node.localName,
 			)
-			parts.unshift(
-				peers.length > 1
-					? `${tag}:nth-of-type(${peers.indexOf(node) + 1})`
-					: tag,
-			)
+			const position = peers.indexOf(node) + 1
+			const segment = peers.length > 1 ? `${tag}:nth-of-type(${position})` : tag
+			parts.unshift(segment)
 		}
+
 		return parts.join(" > ")
 	}
 
@@ -36,14 +36,37 @@
 			stop?.()
 			begin(message.id)
 			respond({ ok: true })
-		} else if (stop?.id === message.id) {
-			if (message.type === "anna-stop") stop()
-			if (message.type === "anna-show-outline" && stop.show) {
-				stop.show()
-				respond({ ok: true })
-			}
+			return
+		}
+		if (!stop || stop.id !== message.id) return
+
+		if (message.type === "anna-stop") stop()
+		if (message.type === "anna-show-outline" && stop.show) {
+			stop.show()
+			respond({ ok: true })
 		}
 	})
+
+	function selectedTextIn(element) {
+		const selection = getSelection()
+		if (!selection || selection.isCollapsed) return ""
+
+		const { anchorNode, focusNode } = selection
+		if (!element.contains(anchorNode) || !element.contains(focusNode)) return ""
+
+		return selection.toString().slice(0, metadataLimit)
+	}
+
+	function sendAfterOverlayPaint(id, target) {
+		function sendPicked() {
+			browser.runtime
+				.sendMessage({ type: "anna-picked", id, target })
+				.catch(console.error)
+		}
+
+		// Wait for the hidden highlight to paint before the background captures the tab.
+		requestAnimationFrame(() => requestAnimationFrame(sendPicked))
+	}
 
 	function begin(id) {
 		const events = new AbortController()
@@ -77,13 +100,14 @@
 				overlay.style.display = "none"
 				return
 			}
-			const rect = element.getBoundingClientRect()
+
+			const { x, y, width, height } = element.getBoundingClientRect()
 			Object.assign(overlay.style, {
 				display: "block",
-				left: `${rect.x}px`,
-				top: `${rect.y}px`,
-				width: `${rect.width}px`,
-				height: `${rect.height}px`,
+				left: `${x}px`,
+				top: `${y}px`,
+				width: `${width}px`,
+				height: `${height}px`,
 			})
 		}
 
@@ -96,6 +120,7 @@
 
 		function suppress(event) {
 			if (picked || !event.isTrusted || event.button !== 0) return
+
 			event.preventDefault()
 			event.stopImmediatePropagation()
 		}
@@ -103,11 +128,14 @@
 		observe("mousedown", suppress)
 		observe("pointerup", suppress)
 		observe("mouseup", suppress)
-		observe("click", (event) => {
+		function pickElement(event) {
 			if (picked || !event.isTrusted || event.button !== 0) return
+
 			suppress(event)
-			const element = document.elementFromPoint(event.clientX, event.clientY)
+			const { clientX, clientY, screenX, screenY } = event
+			const element = document.elementFromPoint(clientX, clientY)
 			if (!element) return
+
 			const rect = element.getBoundingClientRect()
 			const width = innerWidth
 			const height = innerHeight
@@ -118,35 +146,28 @@
 			if (right <= left || bottom <= top) return
 
 			const formField = element.closest("input,textarea,[contenteditable]")
-			const selection = getSelection()
-			const selectedText =
-				!formField &&
-				selection &&
-				!selection.isCollapsed &&
-				element.contains(selection.anchorNode) &&
-				element.contains(selection.focusNode)
-					? selection.toString().slice(0, 500)
-					: ""
+			let label = ""
+			if (!formField) {
+				const elementLabel =
+					element.getAttribute("aria-label") ||
+					element.getAttribute("alt") ||
+					(element.innerText || "").trim()
+				label = elementLabel.slice(0, metadataLimit)
+			}
+
 			const path = selector(element)
+			const pathTooLong = path.length > metadataLimit
+			const longPathNote = "The element selector was too long to include."
 			const target = {
 				url: location.href,
-				title: document.title.slice(0, 500),
+				title: document.title.slice(0, metadataLimit),
 				role: element.getAttribute("role") || element.localName,
-				label: formField
-					? ""
-					: (
-							element.getAttribute("aria-label") ||
-							element.getAttribute("alt") ||
-							(element.innerText || "").trim()
-						).slice(0, 500),
-				selector: path.length <= 500 ? path : "",
-				contextNote:
-					path.length > 500
-						? "The element selector was too long to include."
-						: "",
-				selectedText,
-				anchor: { x: event.screenX, y: event.screenY },
-				click: { x: event.clientX / width, y: event.clientY / height },
+				label,
+				selector: pathTooLong ? "" : path,
+				contextNote: pathTooLong ? longPathNote : "",
+				selectedText: formField ? "" : selectedTextIn(element),
+				anchor: { x: screenX, y: screenY },
+				click: { x: clientX / width, y: clientY / height },
 				frame: {
 					x: left / width,
 					y: top / height,
@@ -154,6 +175,7 @@
 					height: (bottom - top) / height,
 				},
 			}
+
 			picked = element
 			hover()
 			stop.show = () => {
@@ -161,14 +183,9 @@
 				overlay.style.background = "transparent"
 				hover()
 			}
-			requestAnimationFrame(() =>
-				requestAnimationFrame(() => {
-					browser.runtime
-						.sendMessage({ type: "anna-picked", id, target })
-						.catch(console.error)
-				}),
-			)
-		})
+			sendAfterOverlayPaint(id, target)
+		}
+		observe("click", pickElement)
 		observe("keydown", (event) => {
 			if (picked || event.key !== "Escape" || !event.isTrusted) return
 			event.preventDefault()

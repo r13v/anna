@@ -36,10 +36,13 @@ struct Capture: Codable {
     var metadata: [(name: String, value: String)] {
         let entries = [("Title", title), ("URL", url), ("Role", role), ("Element", label),
                        ("Selector", selector), ("Selected text", selectedText), ("Context", contextNote)]
-        return entries.compactMap { name, value in
+        let fields = entries.compactMap { name, value -> (String, String)? in
             guard let value, !value.isEmpty else { return nil }
+
             return (name, value)
         }
+
+        return fields
     }
 
     var exportedContext: [(name: String, value: String)] {
@@ -73,15 +76,18 @@ private extension Capture {
         let point = click.map { CGPoint(x: $0.x * bounds.width, y: (1 - $0.y) * bounds.height) }
         CaptureAnnotation.draw(in: canvas, bounds: bounds, target: target, point: point, number: number, scale: scale)
 
-        let result = NSMutableData()
+        let annotatedPNG = NSMutableData()
         guard let rendered = canvas.makeImage(),
-              let destination = CGImageDestinationCreateWithData(result, UTType.png.identifier as CFString, 1, nil)
+              let destination = CGImageDestinationCreateWithData(
+                annotatedPNG, UTType.png.identifier as CFString, 1, nil
+              )
         else { throw AnnaError.message("Could not render the screenshot for note \(number).") }
         CGImageDestinationAddImage(destination, rendered, nil)
         guard CGImageDestinationFinalize(destination) else {
             throw AnnaError.message("Could not encode the screenshot for note \(number).")
         }
-        return result as Data
+
+        return annotatedPNG as Data
     }
 }
 
@@ -110,8 +116,14 @@ enum CaptureAnnotation {
         let x = min(max((point?.x ?? target.midX) - width / 2, 0), bounds.width - width)
         let above = target.maxY + gap
         let below = target.minY - height - gap
-        let y = above + height <= bounds.height ? above
-            : below >= 0 ? below : min(max(target.maxY - height - gap, 0), bounds.height - height)
+        let y: CGFloat
+        if above + height <= bounds.height {
+            y = above
+        } else if below >= 0 {
+            y = below
+        } else {
+            y = min(max(target.maxY - height - gap, 0), bounds.height - height)
+        }
         let badge = CGRect(x: x, y: y, width: width, height: height)
         let shape = CGPath(roundedRect: badge, cornerWidth: height / 2, cornerHeight: height / 2, transform: nil)
         canvas.setFillColor(blue)
@@ -209,7 +221,7 @@ struct ReviewStore {
         digest.update(data: Data("annotated-png-v1".utf8))
         digest.update(data: try encoder.encode(entries))
         let fingerprint = Data(digest.finalize())
-        return try withExportLock {
+        let exportID = try withExportLock {
             let active = try removeExports(olderThan: Date().addingTimeInterval(-Self.retention))
             for folder in active where try matchesExport(folder, fingerprint: fingerprint) {
                 return folder.lastPathComponent
@@ -230,8 +242,11 @@ struct ReviewStore {
             try markdown.write(to: staging.appending(path: "Review.md"), atomically: true, encoding: .utf8)
             try fingerprint.write(to: staging.appending(path: "Fingerprint"))
             try FileManager.default.moveItem(at: staging, to: destination)
+
             return id
         }
+
+        return exportID
     }
 
     func get(_ id: ExportID) throws -> String {
@@ -254,6 +269,7 @@ struct ReviewStore {
 
     private func matchesExport(_ folder: URL, fingerprint: Data) throws -> Bool {
         guard UInt64(folder.lastPathComponent) != nil else { return false }
+
         do {
             return try Data(contentsOf: folder.appending(path: "Fingerprint")) == fingerprint
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
@@ -277,6 +293,7 @@ struct ReviewStore {
                 try FileManager.default.removeItem(at: folder)
             }
         }
+
         return active
     }
 
@@ -284,6 +301,7 @@ struct ReviewStore {
         guard let date = try folder.resourceValues(forKeys: [.creationDateKey]).creationDate else {
             throw AnnaError.message("Could not read the export date.")
         }
+
         return date
     }
 
@@ -301,6 +319,7 @@ struct ReviewStore {
         guard previous < UInt64.max else { throw AnnaError.message("The export sequence is exhausted.") }
         let next = String(previous + 1)
         try next.write(to: sequence, atomically: true, encoding: .utf8)
+
         return next
     }
 
@@ -327,6 +346,8 @@ struct ReviewStore {
             lines.append("- \(name): \(value.split(whereSeparator: \.isNewline).joined(separator: " "))")
         }
         lines.append("- Target (percent of image from top left, x/y/width/height): " + capture.targetPercentages)
-        return lines.joined(separator: "\n") + "\n"
+        let markdown = lines.joined(separator: "\n") + "\n"
+
+        return markdown
     }
 }

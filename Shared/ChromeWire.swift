@@ -2,6 +2,7 @@ import Foundation
 
 enum ChromeWire {
     static let maxMessageSize = 48 * 1024 * 1024
+    static let headerBytes = MemoryLayout<UInt32>.size
     static let directory = URL.temporaryDirectory.appending(path: "AnnaChrome", directoryHint: .isDirectory)
     static let socket = directory.appending(path: "host.sock").path(percentEncoded: false)
 
@@ -11,9 +12,12 @@ enum ChromeWire {
     }
 
     static func length(of header: Data) -> Int? {
-        guard header.count == 4 else { return nil }
+        guard header.count == headerBytes else { return nil }
+
         let size = header.enumerated().reduce(0) { $0 | (Int($1.element) << (8 * $1.offset)) }
-        return (1...maxMessageSize).contains(size) ? size : nil
+        guard (1...maxMessageSize).contains(size) else { return nil }
+
+        return size
     }
 
     static func frame(_ payload: Data) -> Data {

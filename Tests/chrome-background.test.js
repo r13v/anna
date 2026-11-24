@@ -44,38 +44,43 @@ function fixture() {
 		},
 	}
 	vm.runInNewContext(source, { chrome: browser, console })
-	return {
+	const browserState = {
 		calls,
 		listeners,
 		changeTab() {
 			active = { ...tab, id: 5 }
 		},
 	}
+
+	return browserState
 }
 
-function pick(state, id) {
-	return new Promise((resolve) => {
-		const handled = state.listeners.content(
+function pick({ listeners }, id) {
+	const pickerReply = new Promise((resolve) => {
+		const handled = listeners.content(
 			{ type: "anna-picked", id, target: { url: tab.url } },
 			{ tab, url: tab.url, frameId: 0 },
 			resolve,
 		)
 		if (!handled) resolve(null)
 	})
+
+	return pickerReply
 }
 
 test("Chrome arms the active tab, then reports one capture", async () => {
 	const state = fixture()
-	state.listeners.native({ type: "start", id: "one" })
+	const { calls, listeners } = state
+	listeners.native({ type: "start", id: "one" })
 	await setImmediate()
-	assert.equal(state.calls[2][1].ready, true)
+	assert.equal(calls[2][1].ready, true)
 	await pick(state, "one")
 	assert.equal(await pick(state, "one"), null)
-	assert.deepEqual(state.calls[3], ["capture", 7])
-	assert.deepEqual(state.calls[4], ["anna-show-outline", 4])
-	assert.equal(state.calls[5][1].image, "data:image/png;base64,AAAA")
-	state.listeners.native({ type: "stop", id: "one" })
-	assert.deepEqual(state.calls.at(-1), ["anna-stop", 4])
+	assert.deepEqual(calls[3], ["capture", 7])
+	assert.deepEqual(calls[4], ["anna-show-outline", 4])
+	assert.equal(calls[5][1].image, "data:image/png;base64,AAAA")
+	listeners.native({ type: "stop", id: "one" })
+	assert.deepEqual(calls.at(-1), ["anna-stop", 4])
 })
 
 test("cancelling an armed selection ignores a late click", async () => {

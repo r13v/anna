@@ -10,6 +10,7 @@ const source = readFileSync(
 	"utf8",
 )
 const nextTab = { id: 4, windowId: 7, url: "https://example.com/" }
+const listenerPort = 49152
 
 function browserFixture() {
 	const listeners = {}
@@ -44,7 +45,7 @@ function browserFixture() {
 		},
 	}
 	vm.runInNewContext(source, { browser, console })
-	return {
+	const browserState = {
 		calls,
 		listeners,
 		setTab(value) {
@@ -57,36 +58,41 @@ function browserFixture() {
 			pickerStarts = false
 		},
 	}
+
+	return browserState
 }
 
-function command(fixture, name, id) {
-	fixture.listeners.native({ name, userInfo: { id, port: 49152 } })
+function command({ listeners }, name, id) {
+	listeners.native({ name, userInfo: { id, port: listenerPort } })
 }
 
-function pick(fixture, id, url) {
-	return new Promise((resolve) => {
-		const accepted = fixture.listeners.content(
+function pick({ listeners }, id, url) {
+	const pickerReply = new Promise((resolve) => {
+		const accepted = listeners.content(
 			{ type: "anna-picked", id, target: { url, anchor: { x: 120, y: 240 } } },
 			{ tab: nextTab, url, frameId: 0 },
 			resolve,
 		)
 		if (!accepted) resolve(null)
 	})
+
+	return pickerReply
 }
 
 test("start picks the active tab and the click produces one capture", async () => {
 	const fixture = browserFixture()
+	const { calls } = fixture
 	command(fixture, "anna-start", "one")
 	await setImmediate()
-	assert.deepEqual(fixture.calls.slice(0, 2), [
+	assert.deepEqual(calls.slice(0, 2), [
 		["inject", 4],
 		["anna-start", 4, "one"],
 	])
-	assert.equal(fixture.calls[2][1].ready, true)
+	assert.equal(calls[2][1].ready, true)
 	await pick(fixture, "one", nextTab.url)
 	assert.equal(await pick(fixture, "one", nextTab.url), null)
 	assert.deepEqual(
-		fixture.calls.filter(
+		calls.filter(
 			([type]) => type === "capture" || type === "anna-show-outline",
 		),
 		[
@@ -94,20 +100,20 @@ test("start picks the active tab and the click produces one capture", async () =
 			["anna-show-outline", 4, "one"],
 		],
 	)
-	const [type, report] = fixture.calls.at(-1)
+	const [type, report] = calls.at(-1)
 	assert.equal(type, "report")
 	assert.deepEqual(
 		{ ...report },
 		{
 			id: "one",
-			port: 49152,
+			port: listenerPort,
 			url: nextTab.url,
 			anchor: { x: 120, y: 240 },
 			image: "data:image/png;base64,AAAA",
 		},
 	)
 	command(fixture, "anna-stop", "one")
-	assert.deepEqual(fixture.calls.at(-1), ["anna-stop", 4, "one"])
+	assert.deepEqual(calls.at(-1), ["anna-stop", 4, "one"])
 })
 
 test("cancelling before the tab query prevents script injection", async () => {

@@ -5,79 +5,6 @@ import Network
 import SafariServices
 import SwiftUI
 
-private extension Review.SelectionPhase {
-    var label: String {
-        switch self {
-        case .idle: "Anna — select element (⌃⇧A)"
-        case .starting: "Anna — starting element selection"
-        case .selecting: "Anna — ready to annotate"
-        }
-    }
-
-    @MainActor
-    func icon() -> NSImage {
-        let image = NSImage(size: NSSize(width: 20, height: 18), flipped: false) { _ in
-            NSColor.black.setFill()
-            NSColor.black.setStroke()
-            let hair = NSBezierPath()
-            hair.move(to: CGPoint(x: 2, y: 4))
-            hair.curve(to: CGPoint(x: 2, y: 10), controlPoint1: CGPoint(x: 2.8, y: 6),
-                       controlPoint2: CGPoint(x: 2, y: 8))
-            hair.curve(to: CGPoint(x: 7.7, y: 16.5), controlPoint1: CGPoint(x: 2, y: 14.3),
-                       controlPoint2: CGPoint(x: 4.3, y: 16.5))
-            hair.curve(to: CGPoint(x: 13.4, y: 10), controlPoint1: CGPoint(x: 11.5, y: 16.5),
-                       controlPoint2: CGPoint(x: 13.4, y: 13.5))
-            hair.curve(to: CGPoint(x: 13.4, y: 4), controlPoint1: CGPoint(x: 13.4, y: 8),
-                       controlPoint2: CGPoint(x: 12.6, y: 6))
-            hair.line(to: CGPoint(x: 10.9, y: 5))
-            hair.curve(to: CGPoint(x: 10.9, y: 11), controlPoint1: CGPoint(x: 11.8, y: 7.5),
-                       controlPoint2: CGPoint(x: 11.8, y: 9.4))
-            hair.curve(to: CGPoint(x: 7.4, y: 13.4), controlPoint1: CGPoint(x: 9.5, y: 11.3),
-                       controlPoint2: CGPoint(x: 8.3, y: 12.1))
-            hair.curve(to: CGPoint(x: 4.5, y: 11), controlPoint1: CGPoint(x: 6.6, y: 12.4),
-                       controlPoint2: CGPoint(x: 5.6, y: 11.6))
-            hair.curve(to: CGPoint(x: 4.5, y: 5), controlPoint1: CGPoint(x: 3.8, y: 9),
-                       controlPoint2: CGPoint(x: 3.6, y: 7.2))
-            hair.close()
-            hair.fill()
-
-            let face = NSBezierPath()
-            face.move(to: CGPoint(x: 4.3, y: 9))
-            face.curve(to: CGPoint(x: 7.7, y: 4.1), controlPoint1: CGPoint(x: 4.4, y: 6.4),
-                       controlPoint2: CGPoint(x: 5.8, y: 4.1))
-            face.curve(to: CGPoint(x: 11.1, y: 9), controlPoint1: CGPoint(x: 9.6, y: 4.1),
-                       controlPoint2: CGPoint(x: 11, y: 6.4))
-            face.lineWidth = 1.1
-            face.lineCapStyle = .round
-            face.stroke()
-            for x in [5.9, 9.5] {
-                NSBezierPath(ovalIn: CGRect(x: x - 0.53, y: 8.9, width: 1.06, height: 1.06)).fill()
-            }
-
-            if self == .starting {
-                for x in [13.9, 16.3, 18.7] {
-                    NSBezierPath(ovalIn: CGRect(x: x - 0.65, y: 3.1, width: 1.3, height: 1.3)).fill()
-                }
-            } else if self == .selecting {
-                let spark = NSBezierPath()
-                let points: [CGPoint] = [
-                    .init(x: 16.5, y: 12.7), .init(x: 17.4, y: 10.1), .init(x: 20, y: 9.2),
-                    .init(x: 17.4, y: 8.3), .init(x: 16.5, y: 5.7), .init(x: 15.6, y: 8.3),
-                    .init(x: 13, y: 9.2), .init(x: 15.6, y: 10.1)
-                ]
-                spark.move(to: points[0])
-                for point in points.dropFirst() { spark.line(to: point) }
-                spark.close()
-                spark.fill()
-            }
-            return true
-        }
-        image.isTemplate = true
-        image.accessibilityDescription = label
-        return image
-    }
-}
-
 @main
 @MainActor
 final class AnnaApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -125,7 +52,9 @@ final class AnnaApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         review.selectionPhaseChanged = { [weak self] phase in self?.updateStatusItem(phase) }
         review.toolbarHit = { [weak self] point in
             guard let button = self?.statusItem?.button, let window = button.window else { return false }
+
             let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+
             return frame.contains(NativePicker.screenPoint(point))
         }
         setUpStatusItem()
@@ -139,6 +68,7 @@ final class AnnaApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showReview()
+
         return false
     }
 
@@ -202,6 +132,7 @@ final class AnnaApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
             item.isEnabled = enabled
+
             return item
         }
         menu.autoenablesItems = false
@@ -261,12 +192,15 @@ final class AnnaApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return false }
             guard let text else {
                 self.closeComment()
+
                 return true
             }
             guard let id = self.review.add(capture, text: text) else { return false }
+
             let frame = self.composer?.frame
             self.closeComment()
             if let frame { self.showUndo(for: id, near: frame) }
+
             return true
         }
         composer = panel
@@ -285,12 +219,14 @@ final class AnnaApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dismissUndo()
         let panel = NoteUndoPanel(number: review.notes.count) { [weak self] in
             guard let self, self.review.delete(id) else { return }
+
             self.dismissUndo()
         }
         undoPanel = panel
         panel.show(near: frame)
+        let undoWindow = Duration.seconds(5)
         undoTimeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: undoWindow)
             guard !Task.isCancelled else { return }
             self?.dismissUndo()
         }
@@ -350,6 +286,8 @@ final class Review: ObservableObject {
     private var safariListener: NWListener?
     private var safariPeers: [UUID: NWConnection] = [:]
     private var selectionTask: Task<Void, Never>?
+    private let browserStartTimeout = Duration.seconds(5)
+    private let browserSelectionTimeout = Duration.seconds(55)
 
     init() {
         do {
@@ -500,12 +438,12 @@ final class Review: ObservableObject {
     private func selectInChrome(_ id: UUID) async throws {
         chromeRequest = id
         try chrome.send("start", id: id)
-        try await Task.sleep(for: .seconds(5))
+        try await Task.sleep(for: browserStartTimeout)
         guard selectionPhase == .selecting else {
             selectionFailed(id, "Chrome did not start element selection. Check Anna’s access to this tab.")
             return
         }
-        try await Task.sleep(for: .seconds(55))
+        try await Task.sleep(for: browserSelectionTimeout)
         selectionFailed(id, "Chrome element selection timed out.")
     }
 
@@ -528,87 +466,6 @@ final class Review: ObservableObject {
                 selectionFailed(id, error.localizedDescription)
             }
         }
-    }
-
-    private func selectInSafari(_ id: UUID) async throws {
-        let state = try await SFSafariExtensionManager.stateOfSafariExtension(
-            withIdentifier: SafariExchange.extensionID
-        )
-        guard request == id else { return }
-        guard state.isEnabled else {
-            throw AnnaError.message("Enable Anna under Safari Settings → Extensions, then try again.")
-        }
-        let listener = try SafariExchange.listener()
-        safariListener = listener
-        listener.newConnectionHandler = { [weak self] peer in
-            Task { @MainActor in self?.receiveSafari(peer, id: id) }
-        }
-        listener.stateUpdateHandler = { [weak self, weak listener] state in
-            Task { @MainActor in
-                guard let self, self.request == id else { return }
-                switch state {
-                case .ready:
-                    guard let port = listener?.port else { return }
-                    do {
-                        try await SFSafariApplication.dispatchMessage(withName: "anna-start",
-                            toExtensionWithIdentifier: SafariExchange.extensionID,
-                            userInfo: ["id": id.uuidString, "port": Int(port.rawValue)])
-                    } catch {
-                        self.selectionFailed(id, error.localizedDescription)
-                    }
-                case .failed(let error):
-                    self.selectionFailed(id, error.localizedDescription)
-                default:
-                    break
-                }
-            }
-        }
-        listener.start(queue: .main)
-        try await Task.sleep(for: .seconds(5))
-        guard selectionPhase == .selecting else {
-            selectionFailed(
-                id, "Safari did not start element selection. Check that Anna is enabled and has access to this page."
-            )
-            return
-        }
-        try await Task.sleep(for: .seconds(55))
-        selectionFailed(id, "Safari element selection timed out.")
-    }
-
-    private func receiveSafari(_ connection: NWConnection, id: UUID) {
-        guard request == id, safariPeers.count < 4 else { connection.cancel(); return }
-        let peerID = UUID()
-        safariPeers[peerID] = connection
-        connection.start(queue: .main)
-        SafariExchange.receive(connection, expected: id) { [weak self] reply in
-            Task { @MainActor in
-                guard let self, self.request == id else { return }
-                if reply.ready {
-                    self.selectionPhase = .selecting
-                } else if let error = reply.error {
-                    self.selectionFailed(id, error)
-                } else if let capture = reply.capture, let anchor = reply.anchor {
-                    self.cancelSelection(keepBrowserOutline: true)
-                    self.presentComment?(capture, NativePicker.screenPoint(anchor)) { [weak self] in
-                        self?.safariRequestStop(id)
-                    }
-                } else {
-                    self.selectionFailed(id, "Safari returned no capture.")
-                }
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
-            self?.safariPeers.removeValue(forKey: peerID)?.cancel()
-        }
-    }
-
-    private func safariRequestStop(_ id: UUID) {
-        let safari = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari")
-        guard !safari.isEmpty else { return }
-        SFSafariApplication.dispatchMessage(
-            withName: "anna-stop", toExtensionWithIdentifier: SafariExchange.extensionID,
-            userInfo: ["id": id.uuidString], completionHandler: nil
-        )
     }
 
     private func selectionFailed(_ id: UUID, _ message: String) {
@@ -686,4 +543,107 @@ final class Review: ObservableObject {
         }
     }
 
+}
+
+private extension Review {
+    func selectInSafari(_ id: UUID) async throws {
+        let state = try await SFSafariExtensionManager.stateOfSafariExtension(
+            withIdentifier: SafariExchange.extensionID
+        )
+        guard request == id else { return }
+        guard state.isEnabled else {
+            throw AnnaError.message("Enable Anna under Safari Settings → Extensions, then try again.")
+        }
+        let listener = try SafariExchange.listener()
+        safariListener = listener
+        listener.newConnectionHandler = { [weak self] peer in
+            Task { @MainActor in self?.receiveSafari(peer, id: id) }
+        }
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+            Task { @MainActor in
+                await self?.handleSafariListenerState(state, id: id, port: listener?.port)
+            }
+        }
+        listener.start(queue: .main)
+        try await Task.sleep(for: browserStartTimeout)
+        guard selectionPhase == .selecting else {
+            selectionFailed(
+                id, "Safari did not start element selection. Check that Anna is enabled and has access to this page."
+            )
+            return
+        }
+        try await Task.sleep(for: browserSelectionTimeout)
+        selectionFailed(id, "Safari element selection timed out.")
+    }
+
+    func handleSafariListenerState(_ state: NWListener.State, id: UUID, port: NWEndpoint.Port?) async {
+        guard request == id else { return }
+
+        switch state {
+        case .ready:
+            guard let port else { return }
+
+            do {
+                try await SFSafariApplication.dispatchMessage(
+                    withName: "anna-start", toExtensionWithIdentifier: SafariExchange.extensionID,
+                    userInfo: ["id": id.uuidString, "port": Int(port.rawValue)]
+                )
+            } catch {
+                selectionFailed(id, error.localizedDescription)
+            }
+        case .failed(let error):
+            selectionFailed(id, error.localizedDescription)
+        default:
+            break
+        }
+    }
+
+    func receiveSafari(_ connection: NWConnection, id: UUID) {
+        let maxSafariPeers = 4
+        guard request == id, safariPeers.count < maxSafariPeers else {
+            connection.cancel()
+            return
+        }
+
+        let peerID = UUID()
+        safariPeers[peerID] = connection
+        connection.start(queue: .main)
+        SafariExchange.receive(connection, expected: id) { [weak self] reply in
+            Task { @MainActor in self?.handleSafariReply(reply) }
+        }
+        let peerTimeout: TimeInterval = 5
+        DispatchQueue.main.asyncAfter(deadline: .now() + peerTimeout) { [weak self] in
+            self?.safariPeers.removeValue(forKey: peerID)?.cancel()
+        }
+    }
+
+    func handleSafariReply(_ reply: SafariExchange.Reply) {
+        guard request == reply.id else { return }
+        if reply.ready {
+            selectionPhase = .selecting
+            return
+        }
+        if let error = reply.error {
+            selectionFailed(reply.id, error)
+            return
+        }
+        guard let capture = reply.capture, let anchor = reply.anchor else {
+            selectionFailed(reply.id, "Safari returned no capture.")
+            return
+        }
+
+        cancelSelection(keepBrowserOutline: true)
+        presentComment?(capture, NativePicker.screenPoint(anchor)) { [weak self] in
+            self?.safariRequestStop(reply.id)
+        }
+    }
+
+    func safariRequestStop(_ id: UUID) {
+        let safari = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Safari")
+        guard !safari.isEmpty else { return }
+        SFSafariApplication.dispatchMessage(
+            withName: "anna-stop", toExtensionWithIdentifier: SafariExchange.extensionID,
+            userInfo: ["id": id.uuidString], completionHandler: nil
+        )
+    }
 }
