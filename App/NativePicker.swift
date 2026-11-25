@@ -17,11 +17,25 @@ struct NativeTarget {
     var click: CGPoint?
 
     @MainActor
-    func capture() async throws -> Capture {
-        let settings = SCScreenshotConfiguration()
+    func capture() async throws -> Snapshot {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        let center = CGPoint(x: context.midX, y: context.midY)
+        guard let display = content.displays.first(where: { $0.frame.contains(center) }) else {
+            throw AnnaError.message("The selection is not on a connected display.")
+        }
+
+        // Excluding Anna keeps its outline and selection overlays out of the image without waiting for them to hide.
+        let anna = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+        let filter = SCContentFilter(display: display, excludingApplications: anna, exceptingWindows: [])
+        let scale = CGFloat(filter.pointPixelScale)
+
+        let settings = SCStreamConfiguration()
+        settings.sourceRect = context.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
+        settings.width = Int((context.width * scale).rounded())
+        settings.height = Int((context.height * scale).rounded())
         settings.showsCursor = false
-        let output = try await SCScreenshotManager.captureScreenshot(rect: context, configuration: settings)
-        guard let image = output.sdrImage else { throw AnnaError.message("No screen image was returned.") }
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: settings)
+
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
         else { throw AnnaError.message("Could not encode the screenshot.") }
@@ -37,9 +51,9 @@ struct NativeTarget {
                        frame: Frame(x: (target.minX - context.minX) / context.width,
                                     y: (target.minY - context.minY) / context.height,
                                     width: target.width / context.width, height: target.height / context.height),
-                       click: normalizedClick, png: data as Data, capturedAt: Date())
+                       click: normalizedClick, capturedAt: Date())
 
-        return capture
+        return Snapshot(capture: capture, png: data as Data)
     }
 }
 

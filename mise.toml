@@ -45,17 +45,24 @@ description = "Run all linters and unused-code checks"
 depends = ["biome", "knip", "swiftlint", "periphery"]
 
 [tasks.test]
-description = "Run browser, review store, and Safari exchange tests"
+description = "Run browser, review store, Safari exchange, and Chrome bridge tests"
 run = '''
 set -eu
 node --test --test-reporter=dot Tests/*background.test.js
 mkdir -p .build
-xcrun swiftc Shared/Review.swift Tests/ReviewStoreChecks.swift -o .build/review-store-checks
+xcrun swiftc Shared/Review.swift Shared/ExportRendering.swift Tests/ReviewStoreChecks.swift \
+  -o .build/review-store-checks
 .build/review-store-checks
-xcrun swiftc Shared/Review.swift Shared/BrowserCapture.swift Shared/SafariExchange.swift \
-  Safari/SafariWebExtensionHandler.swift Tests/SafariExchangeChecks.swift \
+xcrun swiftc Shared/Review.swift Shared/ExportRendering.swift Shared/BrowserCapture.swift \
+  Shared/SafariExchange.swift Safari/SafariWebExtensionHandler.swift Tests/SafariExchangeChecks.swift \
   -o .build/safari-exchange-checks
 .build/safari-exchange-checks
+xcrun swiftc Shared/ChromeWire.swift ChromeHost/main.swift -o .build/anna-chrome-host
+xcrun swiftc Shared/Review.swift Shared/ExportRendering.swift Shared/BrowserCapture.swift \
+  Shared/ChromeWire.swift App/ChromeBridge.swift Tests/ChromeBridgeChecks.swift -o .build/chrome-bridge-checks
+chrome_directory=$(mktemp -d /tmp/anna-chrome.XXXXXX)
+trap 'rm -rf "$chrome_directory"' EXIT
+ANNA_CHROME_DIRECTORY="$chrome_directory" .build/chrome-bridge-checks .build/anna-chrome-host
 '''
 
 [tasks.verify]

@@ -1,10 +1,7 @@
 import CoreGraphics
-import CoreText
 import CryptoKit
 import Darwin
 import Foundation
-import ImageIO
-import UniformTypeIdentifiers
 
 struct Frame: Codable {
     let x: Double
@@ -30,119 +27,39 @@ struct Capture: Codable {
     var contextNote: String?
     let frame: Frame
     var click: CGPoint?
-    let png: Data
     let capturedAt: Date
 
-    var metadata: [(name: String, value: String)] {
-        let entries = [("Title", title), ("URL", url), ("Role", role), ("Element", label),
-                       ("Selector", selector), ("Selected text", selectedText), ("Context", contextNote)]
-        let fields = entries.compactMap { name, value -> (String, String)? in
+    /// Fields read from the target page or application. Anna writes the context note itself.
+    var targetMetadata: [(name: String, value: String)] {
+        Self.present([("Title", title), ("URL", url), ("Role", role), ("Element", label),
+                      ("Selector", selector), ("Selected text", selectedText)])
+    }
+
+    private static func present(_ entries: [(String, String?)]) -> [(name: String, value: String)] {
+        entries.compactMap { name, value -> (String, String)? in
             guard let value, !value.isEmpty else { return nil }
 
             return (name, value)
         }
-
-        return fields
     }
 
-    var exportedContext: [(name: String, value: String)] {
-        [("Application", app), ("Captured", capturedAt.ISO8601Format())] + metadata
+    var displayedContext: [(name: String, value: String)] {
+        [("Application", app), ("Captured", capturedAt.ISO8601Format())] + targetMetadata
+            + Self.present([("Context", contextNote)])
             + [("Target", "\(targetPercentages) (x / y / width / height, %)")]
     }
 
-    fileprivate var targetPercentages: String {
+    var targetPercentages: String {
         [frame.x, frame.y, frame.width, frame.height]
             .map { String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), $0 * 100) }
             .joined(separator: " / ")
     }
 }
 
-private extension Capture {
-    func annotatedPNG(number: Int) throws -> Data {
-        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let canvas = CGContext(data: nil, width: image.width, height: image.height,
-                                     bitsPerComponent: 8, bytesPerRow: 0, space: colorSpace,
-                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { throw AnnaError.message("Could not open the screenshot for note \(number).") }
-
-        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        canvas.draw(image, in: bounds)
-        let scale = min(2.5, max(0.5, min(bounds.width, bounds.height) / 600))
-        let target = CGRect(x: frame.x * bounds.width, y: (1 - frame.y - frame.height) * bounds.height,
-                            width: frame.width * bounds.width, height: frame.height * bounds.height)
-            .intersection(bounds)
-        let point = click.map { CGPoint(x: $0.x * bounds.width, y: (1 - $0.y) * bounds.height) }
-        CaptureAnnotation.draw(in: canvas, bounds: bounds, target: target, point: point, number: number, scale: scale)
-
-        let annotatedPNG = NSMutableData()
-        guard let rendered = canvas.makeImage(),
-              let destination = CGImageDestinationCreateWithData(
-                annotatedPNG, UTType.png.identifier as CFString, 1, nil
-              )
-        else { throw AnnaError.message("Could not render the screenshot for note \(number).") }
-        CGImageDestinationAddImage(destination, rendered, nil)
-        guard CGImageDestinationFinalize(destination) else {
-            throw AnnaError.message("Could not encode the screenshot for note \(number).")
-        }
-
-        return annotatedPNG as Data
-    }
-}
-
-enum CaptureAnnotation {
-    static func draw(
-        in canvas: CGContext, bounds: CGRect, target: CGRect, point: CGPoint?, number: Int, scale: CGFloat
-    ) {
-        let blue = CGColor(red: 0.12, green: 0.48, blue: 0.92, alpha: 1)
-        let white = CGColor(gray: 1, alpha: 1)
-        canvas.setStrokeColor(blue)
-        canvas.setLineWidth(3 * scale)
-        canvas.stroke(target.insetBy(dx: min(1.5 * scale, target.width / 4),
-                                     dy: min(1.5 * scale, target.height / 4)))
-
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(number), attributes: [
-            NSAttributedString.Key(kCTFontAttributeName as String):
-                CTFontCreateWithName("Helvetica-Bold" as CFString, 15 * scale, nil),
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): white
-        ]))
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        let textWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
-        let height = min(24 * scale, bounds.height)
-        let width = min(max(textWidth + 12 * scale, height), bounds.width)
-        let gap = 3 * scale
-        let x = min(max((point?.x ?? target.midX) - width / 2, 0), bounds.width - width)
-        let above = target.maxY + gap
-        let below = target.minY - height - gap
-        let y: CGFloat
-        if above + height <= bounds.height {
-            y = above
-        } else if below >= 0 {
-            y = below
-        } else {
-            y = min(max(target.maxY - height - gap, 0), bounds.height - height)
-        }
-        let badge = CGRect(x: x, y: y, width: width, height: height)
-        let shape = CGPath(roundedRect: badge, cornerWidth: height / 2, cornerHeight: height / 2, transform: nil)
-        canvas.setFillColor(blue)
-        canvas.addPath(shape)
-        canvas.fillPath()
-        canvas.textPosition = CGPoint(x: badge.midX - textWidth / 2, y: badge.midY - (ascent - descent) / 2)
-        CTLineDraw(line, canvas)
-
-        if let point {
-            let radius = 4 * scale
-            let dot = CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)
-            canvas.setFillColor(blue)
-            canvas.setStrokeColor(white)
-            canvas.setLineWidth(1.5 * scale)
-            canvas.addEllipse(in: dot)
-            canvas.drawPath(using: .fillStroke)
-        }
-
-    }
+/// A capture together with its screenshot, before the draft stores the screenshot as a file.
+struct Snapshot: Codable {
+    let capture: Capture
+    let png: Data
 }
 
 struct Note: Codable, Identifiable {
@@ -190,26 +107,85 @@ struct ReviewStore {
     private var exports: URL { root.appending(path: "Exports", directoryHint: .isDirectory) }
     private var sequence: URL { root.appending(path: "ExportSequence") }
     private static let retention: TimeInterval = 7 * 24 * 60 * 60
-    private var draft: URL { root.appending(path: "Draft.plist") }
+    private var draft: URL { root.appending(path: "Draft", directoryHint: .isDirectory) }
+    private var draftNotes: URL { draft.appending(path: "Notes.plist") }
 
     static let standard = ReviewStore(root: URL.applicationSupportDirectory.appending(path: "Anna"))
 
-    func readDraft() throws -> [Note] {
-        do {
-            return try PropertyListDecoder().decode([Note].self, from: Data(contentsOf: draft))
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return []
+    struct DraftContents {
+        let notes: [Note]
+        /// Where an unreadable draft was moved, so the user can recover it by hand.
+        let setAside: URL?
+    }
+
+    typealias ExportItem = (note: Note, png: Data)
+
+    func readDraft() throws -> DraftContents {
+        // An existing store directory can have a wider mode than new ones get.
+        try makePrivateDirectory(root)
+        try FileManager.default.setAttributes(Self.privateAccess, ofItemAtPath: root.path(percentEncoded: false))
+        guard FileManager.default.fileExists(atPath: draftNotes.path(percentEncoded: false)) else {
+            return DraftContents(notes: [], setAside: nil)
         }
+
+        let data = try? Data(contentsOf: draftNotes)
+        let notes = data.flatMap { try? PropertyListDecoder().decode([Note].self, from: $0) }
+        if let notes, notes.allSatisfy(hasImage) {
+            return DraftContents(notes: notes, setAside: nil)
+        }
+
+        // A unique name keeps every earlier unreadable draft available for recovery.
+        let setAside = root.appending(path: "Draft-unreadable-\(UUID().uuidString)")
+        try FileManager.default.moveItem(at: draft, to: setAside)
+
+        return DraftContents(notes: [], setAside: setAside)
+    }
+
+    private func hasImage(_ note: Note) -> Bool {
+        FileManager.default.fileExists(atPath: imageURL(for: note.id).path(percentEncoded: false))
+    }
+
+    func imageURL(for id: UUID) -> URL {
+        draft.appending(path: "\(id.uuidString).png")
+    }
+
+    /// Writes the screenshot before the note list refers to it, so every listed note has its image.
+    func add(_ note: Note, png: Data, to notes: [Note]) throws -> [Note] {
+        try makePrivateDirectory(draft)
+        try png.write(to: imageURL(for: note.id), options: .atomic)
+        let updated = notes + [note]
+        try saveDraft(updated)
+
+        return updated
+    }
+
+    /// Removes the note from the list before its screenshot, so every listed note keeps its image.
+    func remove(_ id: UUID, from notes: [Note]) throws -> [Note] {
+        let updated = notes.filter { $0.id != id }
+        try saveDraft(updated)
+        // A leftover screenshot is harmless: no note refers to it, and New Session removes it.
+        try? FileManager.default.removeItem(at: imageURL(for: id))
+
+        return updated
     }
 
     func saveDraft(_ notes: [Note]) throws {
-        try makePrivateDirectory(root)
+        try makePrivateDirectory(draft)
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
-        try encoder.encode(notes).write(to: draft, options: .atomic)
+        try encoder.encode(notes).write(to: draftNotes, options: .atomic)
     }
 
-    func export(_ notes: [Note]) throws -> String {
+    func clearDraft() throws {
+        do {
+            try FileManager.default.removeItem(at: draft)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
+            return
+        }
+    }
+
+    func export(_ items: [ExportItem]) throws -> String {
+        let notes = items.map(\.note)
         guard !notes.isEmpty,
               notes.allSatisfy({ !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
             throw AnnaError.message("Write a comment for each capture before exporting.")
@@ -218,7 +194,7 @@ struct ReviewStore {
         encoder.outputFormatting = .sortedKeys
         let entries = notes.map { ExportEntry(id: $0.id, text: $0.text) }
         var digest = SHA256()
-        digest.update(data: Data("annotated-png-v1".utf8))
+        digest.update(data: Data("annotated-png-v2".utf8))
         digest.update(data: try encoder.encode(entries))
         let fingerprint = Data(digest.finalize())
         let exportID = try withExportLock {
@@ -232,12 +208,12 @@ struct ReviewStore {
             try makePrivateDirectory(staging)
             defer { try? FileManager.default.removeItem(at: staging) }
 
-            var markdown = "# Anna review \(id)\n"
-            for (index, note) in notes.enumerated() {
+            var markdown = ExportMarkdown.header(id: id)
+            for (index, (note, png)) in items.enumerated() {
                 let number = index + 1
                 let filename = "\(number).png"
-                try note.capture.annotatedPNG(number: number).write(to: staging.appending(path: filename))
-                markdown += entry(note, number: number, image: destination.appending(path: filename))
+                try note.capture.annotatedPNG(png, number: number).write(to: staging.appending(path: filename))
+                markdown += ExportMarkdown.entry(note, number: number, image: destination.appending(path: filename))
             }
             try markdown.write(to: staging.appending(path: "Review.md"), atomically: true, encoding: .utf8)
             try fingerprint.write(to: staging.appending(path: "Fingerprint"))
@@ -333,21 +309,10 @@ struct ReviewStore {
         return try body()
     }
 
+    private static let privateAccess: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+
     private func makePrivateDirectory(_ url: URL) throws {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-    }
-
-    private func entry(_ note: Note, number: Int, image: URL) -> String {
-        let capture = note.capture
-        var lines = ["", "## Note \(number)", "", note.text, "", "- PNG: \(image.path(percentEncoded: false))",
-                     "- Application: \(capture.app)", "- Captured: \(capture.capturedAt.ISO8601Format())"]
-        for (name, value) in capture.metadata {
-            lines.append("- \(name): \(value.split(whereSeparator: \.isNewline).joined(separator: " "))")
-        }
-        lines.append("- Target (percent of image from top left, x/y/width/height): " + capture.targetPercentages)
-        let markdown = lines.joined(separator: "\n") + "\n"
-
-        return markdown
+                                                attributes: Self.privateAccess)
     }
 }

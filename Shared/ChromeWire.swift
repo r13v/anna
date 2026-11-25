@@ -3,7 +3,10 @@ import Foundation
 enum ChromeWire {
     static let maxMessageSize = 48 * 1024 * 1024
     static let headerBytes = MemoryLayout<UInt32>.size
-    static let directory = URL.temporaryDirectory.appending(path: "AnnaChrome", directoryHint: .isDirectory)
+    /// `ANNA_CHROME_DIRECTORY` lets the bridge check run beside a running Anna, whose socket lives at the default path.
+    static let directory = ProcessInfo.processInfo.environment["ANNA_CHROME_DIRECTORY"]
+        .map { URL(filePath: $0, directoryHint: .isDirectory) }
+        ?? URL.temporaryDirectory.appending(path: "AnnaChrome", directoryHint: .isDirectory)
     static let socket = directory.appending(path: "host.sock").path(percentEncoded: false)
 
     struct Command: Codable {
