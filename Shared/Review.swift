@@ -43,7 +43,7 @@ struct Capture: Codable {
         }
     }
 
-    var exportedContext: [(name: String, value: String)] {
+    var displayedContext: [(name: String, value: String)] {
         [("Application", app), ("Captured", capturedAt.ISO8601Format())] + targetMetadata
             + Self.present([("Context", contextNote)])
             + [("Target", "\(targetPercentages) (x / y / width / height, %)")]

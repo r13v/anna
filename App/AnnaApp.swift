@@ -497,7 +497,14 @@ final class Review: ObservableObject {
         guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
         var next = notes
         next[index].text = text
-        _ = save(next)
+        do {
+            try store.saveDraft(next)
+        } catch {
+            status = "Could not save the draft. \(error.localizedDescription)"
+            return
+        }
+
+        notes = next
     }
 
     @discardableResult
@@ -536,17 +543,6 @@ final class Review: ObservableObject {
             try store.pruneExports()
         } catch {
             status = "Could not remove expired exports. \(error.localizedDescription)"
-        }
-    }
-
-    private func save(_ draft: [Note]) -> Bool {
-        do {
-            try store.saveDraft(draft)
-            notes = draft
-            return true
-        } catch {
-            status = "Could not save the draft. \(error.localizedDescription)"
-            return false
         }
     }
 

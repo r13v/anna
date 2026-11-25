@@ -285,7 +285,7 @@ private struct ReviewDetail: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Exported context").font(.subheadline.weight(.semibold))
                         Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 6) {
-                            ForEach(note.capture.exportedContext, id: \.name) { field in
+                            ForEach(note.capture.displayedContext, id: \.name) { field in
                                 GridRow {
                                     Text(field.name).foregroundStyle(.secondary)
                                     Text(field.value)
