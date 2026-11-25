@@ -52,7 +52,7 @@ struct ReviewView: View {
                             Button {
                                 review.selected = note.id
                             } label: {
-                                ReviewRow(note: note, number: index + 1)
+                                ReviewRow(note: note, number: index + 1, image: review.imageURL(for: note.id))
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .contentShape(Rectangle())
                             }
@@ -77,6 +77,7 @@ struct ReviewView: View {
                     ReviewDetail(
                         note: review.notes[index],
                         number: index + 1,
+                        image: review.imageURL(for: id),
                         comment: Binding(
                             get: { review.notes.first(where: { $0.id == id })?.text ?? "" },
                             set: { review.edit(id, text: $0) }
@@ -185,6 +186,7 @@ private extension Capture {
 private struct ReviewRow: View {
     let note: Note
     let number: Int
+    let image: URL
     @State private var thumbnail: NSImage?
 
     var body: some View {
@@ -224,7 +226,7 @@ private struct ReviewRow: View {
             + note.capture.sourceLabel)
         .task {
             thumbnail = await Task.detached(priority: .utility) {
-                ReviewPreview(capture: note.capture, maximumPixels: 480)?.image
+                ReviewPreview(capture: note.capture, image: image, maximumPixels: 480)?.image
             }.value
         }
     }
@@ -233,6 +235,7 @@ private struct ReviewRow: View {
 private struct ReviewDetail: View {
     let note: Note
     let number: Int
+    let image: URL
     @Binding var comment: String
     let delete: () -> Void
 
@@ -304,7 +307,7 @@ private struct ReviewDetail: View {
         }
         .task {
             preview = await Task.detached(priority: .userInitiated) {
-                ReviewPreview(capture: note.capture, maximumPixels: 2800)
+                ReviewPreview(capture: note.capture, image: image, maximumPixels: 2800)
             }.value
         }
     }
@@ -315,12 +318,12 @@ private struct ReviewPreview {
     let target: CGRect
     let click: CGPoint?
 
-    init?(capture: Capture, maximumPixels: Int) {
+    init?(capture: Capture, image url: URL, maximumPixels: Int) {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: maximumPixels
         ]
-        guard let source = CGImageSourceCreateWithData(capture.png as CFData, nil),
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         else { return nil }
 

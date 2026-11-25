@@ -10,7 +10,7 @@ enum SafariExchange {
 
     struct Reply: Codable {
         let id: UUID
-        let capture: Capture?
+        let snapshot: Snapshot?
         let error: String?
         var ready = false
         var anchor: CGPoint?
@@ -79,11 +79,17 @@ enum SafariExchange {
         }
     }
 
-    static func receive(_ connection: NWConnection, expected: UUID, accepted: @escaping (Reply) -> Void) {
+    /// Calls `completion` once: with the reply after the acknowledgement, or with nil after a rejected connection.
+    static func receive(_ connection: NWConnection, expected: UUID, completion: @escaping (Reply?) -> Void) {
+        func reject() {
+            connection.cancel()
+            completion(nil)
+        }
+
         func acknowledge(_ reply: Reply) {
             connection.send(content: acceptedReply, completion: .contentProcessed { _ in
                 connection.cancel()
-                accepted(reply)
+                completion(reply)
             })
         }
 
@@ -92,7 +98,7 @@ enum SafariExchange {
                 guard let data, data.count == count,
                       let reply = try? PropertyListDecoder().decode(Reply.self, from: data),
                       reply.id == expected else {
-                    connection.cancel()
+                    reject()
                     return
                 }
 
@@ -102,13 +108,13 @@ enum SafariExchange {
 
         connection.receive(minimumIncompleteLength: headerBytes, maximumLength: headerBytes) { data, _, _, _ in
             guard let data, data.count == headerBytes else {
-                connection.cancel()
+                reject()
                 return
             }
 
             let count = data.reduce(0) { ($0 << 8) | Int($1) }
             guard (1...maxReplyBytes).contains(count) else {
-                connection.cancel()
+                reject()
                 return
             }
 

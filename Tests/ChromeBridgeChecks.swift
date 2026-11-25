@@ -62,7 +62,8 @@ struct ChromeBridgeChecks {
             try await Task.sleep(for: .milliseconds(15))
         }
         guard let received else { throw AnnaError.message("No reply from Chrome host") }
-        let (capture, anchor) = try BrowserCapture.decode(received, app: "Google Chrome")
+        let (snapshot, anchor) = try BrowserCapture.decode(received, app: "Google Chrome")
+        let capture = snapshot.capture
         precondition(received["id"] as? String == id.uuidString && capture.selector == "#target"
                      && anchor == CGPoint(x: 70, y: 90) && capture.click == CGPoint(x: 0.3, y: 0.35))
         print("Chrome host relayed the selection command and capture through the Unix socket.")

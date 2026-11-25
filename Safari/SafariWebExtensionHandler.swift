@@ -14,15 +14,15 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
             }
             let reply: SafariExchange.Reply
             if message["ready"] as? Bool == true {
-                reply = SafariExchange.Reply(id: id, capture: nil, error: nil, ready: true)
+                reply = SafariExchange.Reply(id: id, snapshot: nil, error: nil, ready: true)
             } else if let error = message["error"] as? String {
-                reply = SafariExchange.Reply(id: id, capture: nil, error: String(error.prefix(350)))
+                reply = SafariExchange.Reply(id: id, snapshot: nil, error: String(error.prefix(350)))
             } else {
                 do {
-                    let (capture, anchor) = try BrowserCapture.decode(message, app: "Safari")
-                    reply = SafariExchange.Reply(id: id, capture: capture, error: nil, anchor: anchor)
+                    let (snapshot, anchor) = try BrowserCapture.decode(message, app: "Safari")
+                    reply = SafariExchange.Reply(id: id, snapshot: snapshot, error: nil, anchor: anchor)
                 } catch {
-                    reply = SafariExchange.Reply(id: id, capture: nil, error: error.localizedDescription)
+                    reply = SafariExchange.Reply(id: id, snapshot: nil, error: error.localizedDescription)
                 }
             }
             try SafariExchange.send(reply, port: port) { error in

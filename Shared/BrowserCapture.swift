@@ -6,7 +6,7 @@ enum BrowserCapture {
     static let maxImageBytes = 32 * 1024 * 1024
     private static let metadataLimit = 500
 
-    static func decode(_ payload: [String: Any], app: String) throws -> (Capture, CGPoint) {
+    static func decode(_ payload: [String: Any], app: String) throws -> (Snapshot, CGPoint) {
         guard let anchor = payload["anchor"] as? [String: NSNumber],
               let x = anchor["x"]?.doubleValue, let y = anchor["y"]?.doubleValue,
               x.isFinite, y.isFinite else {
@@ -46,8 +46,8 @@ enum BrowserCapture {
                        role: field("role"), label: field("label"), selector: field("selector"),
                        selectedText: field("selectedText"),
                        contextNote: field("contextNote"),
-                       frame: frame, click: click, png: png, capturedAt: Date())
+                       frame: frame, click: click, capturedAt: Date())
 
-        return (capture, position)
+        return (Snapshot(capture: capture, png: png), position)
     }
 }
