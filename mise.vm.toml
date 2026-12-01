@@ -1,0 +1,29 @@
+# Windows cross-compilation and VM verification (`MISE_ENV=vm mise run vm:win:run`).
+[tools]
+rust = { version = "stable", targets = "x86_64-pc-windows-msvc" }
+"github:rust-cross/cargo-xwin" = "0.23.1"
+"github:llvm/llvm-project" = { version = "llvmorg-23.1.4", asset_pattern = "LLVM-*-macOS-ARM64.tar.zst" }
+
+[tools."github:utmapp/UTM"]
+version = "5.0.8"
+asset_pattern = "UTM.dmg"
+bin_path = "UTM.app/Contents/MacOS"
+postinstall = '''
+set -e
+cd "$MISE_TOOL_INSTALL_PATH"
+tmp=$(mktemp -d)
+mv "$(find . -name UTM.dmg | head -1)" "$tmp/UTM.dmg"
+rm -rf UTM.app
+hdiutil attach -nobrowse -readonly -mountpoint "$tmp/mnt" "$tmp/UTM.dmg" >/dev/null
+cp -R "$tmp/mnt/UTM.app" .
+hdiutil detach "$tmp/mnt" >/dev/null
+rm -rf "$tmp"
+'''
+
+[tasks."win:build"]
+description = "Cross-compile Anna Windows binaries (anna, anna-chrome-host, anna-win)"
+run = "cargo xwin build --release --target x86_64-pc-windows-msvc --bins"
+
+[tasks."vm:win:run"]
+description = "Cross-compile and verify Anna on the Windows UTM guest via cua-driver"
+run = "scripts/vm/win-run.sh"
