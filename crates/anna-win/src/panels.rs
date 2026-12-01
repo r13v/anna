@@ -1,9 +1,9 @@
 use std::cell::RefCell;
 
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateSolidBrush, DeleteObject, FillRect, GetMonitorInfoW, HBRUSH, HDC, HFONT,
-    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, SetBkColor,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, SetBkColor, SetTextColor,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -15,15 +15,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, HMENU, PostMessageW,
     RegisterClassW, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SendMessageW,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_CLOSE, WM_COMMAND,
-    WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_KEYDOWN, WM_SETFONT, WNDCLASSW, WNDPROC, WS_BORDER,
-    WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_SYSMENU,
-    WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_KEYDOWN, WM_SETFONT,
+    WNDCLASSW, WNDPROC, WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::PCWSTR;
 
+use crate::theme::{ThemePalette, apply_control_theme, apply_window_dark_mode};
 use crate::win_util::{create_ui_font, exclude_from_capture, scale_px, wide, window_dpi};
-
-const PANEL_BG: COLORREF = COLORREF(0x00F9_F9F9);
 
 const ID_COMMENT_EDIT: usize = 101;
 const ID_COMMENT_ADD: usize = 102;
@@ -40,20 +39,30 @@ struct CommentState {
     msg_submit: u32,
     edit_hwnd: HWND,
     add_hwnd: HWND,
+    palette: ThemePalette,
     bg_brush: HBRUSH,
+    surface_brush: HBRUSH,
     orig_edit_proc: WNDPROC,
+}
+
+struct UndoState {
+    notify_hwnd: HWND,
+    msg_undo: u32,
+    palette: ThemePalette,
+    bg_brush: HBRUSH,
 }
 
 thread_local! {
     static COMMENT_STATE: RefCell<Option<CommentState>> = const { RefCell::new(None) };
     static COMMENT_RESULT: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
-    static UNDO_NOTIFY: RefCell<Option<(HWND, u32)>> = const { RefCell::new(None) };
+    static UNDO_STATE: RefCell<Option<UndoState>> = const { RefCell::new(None) };
 }
 
 pub struct CommentPanel {
     hwnd: HWND,
     font: HFONT,
     bg_brush: HBRUSH,
+    surface_brush: HBRUSH,
 }
 
 impl CommentPanel {
@@ -63,7 +72,9 @@ impl CommentPanel {
             .map_err(|_| "Could not get module handle.".to_owned())?
             .into();
 
-        let bg_brush = unsafe { CreateSolidBrush(PANEL_BG) };
+        let palette = ThemePalette::current();
+        let bg_brush = unsafe { CreateSolidBrush(palette.bg) };
+        let surface_brush = unsafe { CreateSolidBrush(palette.surface) };
         let wc = WNDCLASSW {
             lpfnWndProc: Some(comment_wnd_proc),
             hInstance: hinstance,
@@ -214,6 +225,11 @@ impl CommentPanel {
             let _ = EnableWindow(add_hwnd, false);
         }
 
+        apply_window_dark_mode(hwnd, palette.dark);
+        for ctrl in [edit_hwnd, cancel_hwnd, add_hwnd] {
+            apply_control_theme(ctrl, palette.dark);
+        }
+
         let prev_proc = unsafe {
             SetWindowLongPtrW(edit_hwnd, GWLP_WNDPROC, comment_edit_proc as *const () as isize)
         };
@@ -226,7 +242,9 @@ impl CommentPanel {
                 msg_submit,
                 edit_hwnd,
                 add_hwnd,
+                palette,
                 bg_brush,
+                surface_brush,
                 orig_edit_proc,
             });
         });
@@ -241,6 +259,7 @@ impl CommentPanel {
             hwnd,
             font,
             bg_brush,
+            surface_brush,
         })
     }
 
@@ -277,6 +296,7 @@ impl Drop for CommentPanel {
             let _ = DestroyWindow(self.hwnd);
             let _ = DeleteObject(self.font.into());
             let _ = DeleteObject(self.bg_brush.into());
+            let _ = DeleteObject(self.surface_brush.into());
         }
         COMMENT_STATE.with(|s| *s.borrow_mut() = None);
     }
@@ -359,9 +379,36 @@ unsafe extern "system" fn comment_wnd_proc(
         }
         WM_CTLCOLORSTATIC => {
             let hdc = HDC(wparam.0 as *mut _);
-            unsafe {
-                SetBkColor(hdc, PANEL_BG);
+            let styled = COMMENT_STATE
+                .with(|s| s.borrow().as_ref().map(|st| (st.palette.bg, st.palette.text, st.bg_brush)));
+            if let Some((bg, text, brush)) = styled {
+                unsafe {
+                    SetBkColor(hdc, bg);
+                    SetTextColor(hdc, text);
+                }
+
+                return LRESULT(brush.0 as isize);
             }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_CTLCOLOREDIT => {
+            let hdc = HDC(wparam.0 as *mut _);
+            let styled = COMMENT_STATE.with(|s| {
+                s.borrow()
+                    .as_ref()
+                    .map(|st| (st.palette.surface, st.palette.text, st.surface_brush))
+            });
+            if let Some((bg, text, brush)) = styled {
+                unsafe {
+                    SetBkColor(hdc, bg);
+                    SetTextColor(hdc, text);
+                }
+
+                return LRESULT(brush.0 as isize);
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_CTLCOLORBTN => {
             let brush = COMMENT_STATE.with(|s| s.borrow().as_ref().map(|st| st.bg_brush));
             if let Some(b) = brush {
                 return LRESULT(b.0 as isize);
@@ -425,7 +472,8 @@ impl NoteUndoPanel {
             .map_err(|_| "Could not get module handle.".to_owned())?
             .into();
 
-        let bg_brush = unsafe { CreateSolidBrush(PANEL_BG) };
+        let palette = ThemePalette::current();
+        let bg_brush = unsafe { CreateSolidBrush(palette.bg) };
         let wc = WNDCLASSW {
             lpfnWndProc: Some(undo_wnd_proc),
             hInstance: hinstance,
@@ -436,7 +484,14 @@ impl NoteUndoPanel {
             let _ = RegisterClassW(&wc);
         }
 
-        UNDO_NOTIFY.with(|n| *n.borrow_mut() = Some((notify_hwnd, msg_undo)));
+        UNDO_STATE.with(|s| {
+            *s.borrow_mut() = Some(UndoState {
+                notify_hwnd,
+                msg_undo,
+                palette,
+                bg_brush,
+            });
+        });
 
         let hwnd = unsafe {
             CreateWindowExW(
@@ -503,10 +558,12 @@ impl NoteUndoPanel {
                 None,
             )
         } {
+            apply_control_theme(btn, palette.dark);
             unsafe {
                 SendMessageW(btn, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
             }
         }
+        apply_window_dark_mode(hwnd, palette.dark);
 
         unsafe {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
@@ -531,12 +588,12 @@ impl NoteUndoPanel {
 
 impl Drop for NoteUndoPanel {
     fn drop(&mut self) {
-        UNDO_NOTIFY.with(|n| *n.borrow_mut() = None);
         unsafe {
             let _ = DestroyWindow(self.hwnd);
             let _ = DeleteObject(self.font.into());
             let _ = DeleteObject(self.bg_brush.into());
         }
+        UNDO_STATE.with(|s| *s.borrow_mut() = None);
     }
 }
 
@@ -548,18 +605,38 @@ unsafe extern "system" fn undo_wnd_proc(
 ) -> LRESULT {
     if msg == WM_ERASEBKGND {
         let hdc = HDC(wparam.0 as *mut _);
-        let mut rc = RECT::default();
-        let _ = unsafe { GetClientRect(hwnd, &mut rc) };
-        unsafe {
-            let brush = CreateSolidBrush(PANEL_BG);
-            FillRect(hdc, &rc, brush);
-            let _ = DeleteObject(brush.into());
-        }
+        let brush = UNDO_STATE.with(|s| s.borrow().as_ref().map(|st| st.bg_brush));
+        if let Some(b) = brush {
+            let mut rc = RECT::default();
+            let _ = unsafe { GetClientRect(hwnd, &mut rc) };
+            unsafe {
+                FillRect(hdc, &rc, b);
+            }
 
-        return LRESULT(1);
+            return LRESULT(1);
+        }
+    }
+    if msg == WM_CTLCOLORSTATIC {
+        let hdc = HDC(wparam.0 as *mut _);
+        let styled = UNDO_STATE
+            .with(|s| s.borrow().as_ref().map(|st| (st.palette.bg, st.palette.text, st.bg_brush)));
+        if let Some((bg, text, brush)) = styled {
+            unsafe {
+                SetBkColor(hdc, bg);
+                SetTextColor(hdc, text);
+            }
+
+            return LRESULT(brush.0 as isize);
+        }
+    }
+    if msg == WM_CTLCOLORBTN {
+        let brush = UNDO_STATE.with(|s| s.borrow().as_ref().map(|st| st.bg_brush));
+        if let Some(b) = brush {
+            return LRESULT(b.0 as isize);
+        }
     }
     if msg == WM_COMMAND && (wparam.0 & 0xFFFF) == ID_UNDO_BUTTON {
-        let notify = UNDO_NOTIFY.with(|n| *n.borrow());
+        let notify = UNDO_STATE.with(|s| s.borrow().as_ref().map(|st| (st.notify_hwnd, st.msg_undo)));
         if let Some((target, undo_msg)) = notify {
             unsafe {
                 let _ = PostMessageW(Some(target), undo_msg, WPARAM(0), LPARAM(0));

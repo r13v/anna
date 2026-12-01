@@ -233,7 +233,9 @@ pub fn intersect_rect(a: RECT, b: RECT) -> Option<RECT> {
 
 pub fn encode_bgra_to_png(bgra: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {
     let mut rgba = vec![0u8; (width * height * 4) as usize];
-    for (dst, src) in rgba.chunks_exact_mut(4).zip(bgra.chunks_exact(4)) {
+    let (dst_chunks, _) = rgba.as_chunks_mut::<4>();
+    let (src_chunks, _) = bgra.as_chunks::<4>();
+    for (dst, src) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
         dst[0] = src[2];
         dst[1] = src[1];
         dst[2] = src[0];

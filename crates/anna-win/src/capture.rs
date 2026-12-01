@@ -114,7 +114,9 @@ pub fn draw_rgba_fitted(
     let draw_y = dest.top + (dest_h - draw_h) / 2;
 
     let mut bgra = vec![0u8; rgba.len()];
-    for (dst, src) in bgra.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+    let (dst_chunks, _) = bgra.as_chunks_mut::<4>();
+    let (src_chunks, _) = rgba.as_chunks::<4>();
+    for (dst, src) in dst_chunks.iter_mut().zip(src_chunks.iter()) {
         dst[0] = src[2];
         dst[1] = src[1];
         dst[2] = src[0];

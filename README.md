@@ -52,14 +52,17 @@ open .build/safari-local/Build/Products/Debug/Anna.app
 
 ## Windows
 
-Нативный лёгкий клиент под Windows (`AnnaApp.exe`), кроссплатформенный CLI (`anna.exe`) и Chrome Native Messaging host (`anna-chrome-host.exe`) собираются из Rust workspace (`crates/`) через `mise` и `cargo-xwin`:
+Готовый установщик `AnnaSetup.exe` публикуется в GitHub Releases при пуше тега `v*` (`.github/workflows/release.yml`). Установщик ставит `Anna.exe`, `anna-chrome-host.exe` и CLI `bin\anna.exe` в `%LOCALAPPDATA%\Anna` без прав администратора, добавляет `bin\` в пользовательский `PATH` и создаёт ярлык в меню «Пуск». Приложение проверяет новые релизы в фоне и по пункту **Check for Updates...** в трее.
+
+Локальная кросс-сборка и линт Windows-бинарей из Rust workspace (`crates/`) через `mise` и `cargo-xwin`:
 
 ```sh
 MISE_ENV=vm mise install
+MISE_ENV=vm mise run win:clippy
 MISE_ENV=vm mise run win:build
 ```
 
-Собранные бинарники лежат в `target/x86_64-pc-windows-msvc/release/`. Для регистрации Chrome-компаньона на Windows выполните `Chrome/install-dev.ps1`.
+Собранные бинарники лежат в `target/x86_64-pc-windows-msvc/release/` (`anna-win.exe` упаковывается как `Anna.exe`). Для регистрации Chrome/Edge-компаньона выполните `Chrome/install-dev.ps1`.
 
 Проверка на Windows 11 VM (UTM + `cua-driver`, снимок `clean` в `prichal-win`):
 

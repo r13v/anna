@@ -6,8 +6,15 @@ use anna_core::{ChromeCommand, ChromeWire};
 use serde_json::Value;
 use uuid::Uuid;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, HWND, LPARAM,
-    WPARAM,
+    CloseHandle, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, HLOCAL, HWND,
+    LPARAM, LocalFree, WPARAM,
+};
+use windows::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows::Win32::Security::{
+    GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+    TokenUser,
 };
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
@@ -17,9 +24,11 @@ use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
 };
-use windows::Win32::System::Threading::CreateEventW;
+use windows::Win32::System::Threading::{
+    CreateEventW, GetCurrentProcess, OpenProcessToken,
+};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
-use windows::core::PCWSTR;
+use windows::core::{PCWSTR, PWSTR};
 
 use crate::win_util::wide;
 
@@ -107,6 +116,82 @@ impl ChromeBridge {
     }
 }
 
+struct UserOnlySecurityDescriptor(PSECURITY_DESCRIPTOR);
+
+impl Drop for UserOnlySecurityDescriptor {
+    fn drop(&mut self) {
+        if !self.0.0.is_null() {
+            unsafe {
+                let _ = LocalFree(Some(HLOCAL(self.0.0)));
+            }
+        }
+    }
+}
+
+impl UserOnlySecurityDescriptor {
+    fn for_current_user() -> Option<Self> {
+        let mut token = HANDLE::default();
+        unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }.ok()?;
+
+        let mut needed = 0u32;
+        let _ = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut needed) };
+        if needed == 0 {
+            unsafe {
+                let _ = CloseHandle(token);
+            }
+
+            return None;
+        }
+
+        let mut buffer = vec![0usize; (needed as usize).div_ceil(std::mem::size_of::<usize>())];
+        let info_ok = unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buffer.as_mut_ptr() as *mut _),
+                needed,
+                &mut needed,
+            )
+        };
+        unsafe {
+            let _ = CloseHandle(token);
+        }
+        info_ok.ok()?;
+
+        let token_user = unsafe { &*(buffer.as_ptr() as *const TOKEN_USER) };
+        let mut sid_ptr = PWSTR::null();
+        unsafe { ConvertSidToStringSidW(token_user.User.Sid, &mut sid_ptr) }.ok()?;
+        let sid_string = unsafe { sid_ptr.to_string() }.ok();
+        unsafe {
+            let _ = LocalFree(Some(HLOCAL(sid_ptr.0 as *mut _)));
+        }
+        let sid = sid_string?;
+
+        // Protected DACL granting GENERIC_ALL strictly to the current user SID.
+        let sddl = wide(&format!("D:P(A;;GA;;;{sid})"));
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                PCWSTR(sddl.as_ptr()),
+                SDDL_REVISION_1,
+                &mut sd,
+                None,
+            )
+        }
+        .ok()?;
+
+        Some(Self(sd))
+    }
+
+    fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.0.0,
+            bInheritHandle: false.into(),
+        }
+    }
+}
+
 fn accept_loop(
     pipe_name: &str,
     peers: Arc<Mutex<HashMap<Uuid, Arc<PipeHandle>>>>,
@@ -114,6 +199,10 @@ fn accept_loop(
     notify_hwnd: SendHwnd,
     notify_msg: u32,
 ) {
+    let Some(user_sd) = UserOnlySecurityDescriptor::for_current_user() else {
+        return;
+    };
+    let sa = user_sd.attributes();
     let wide_name = wide(pipe_name);
     let mut first_instance = true;
     loop {
@@ -131,7 +220,7 @@ fn accept_loop(
                 64 * 1024,
                 64 * 1024,
                 0,
-                None,
+                Some(&sa),
             )
         };
         if pipe.is_invalid() {

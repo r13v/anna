@@ -15,6 +15,10 @@ mod picker;
 #[cfg(windows)]
 mod review_window;
 #[cfg(windows)]
+mod theme;
+#[cfg(any(windows, test))]
+mod updater;
+#[cfg(windows)]
 mod win_util;
 
 #[cfg(windows)]

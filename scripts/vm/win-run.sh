@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Прогон Anna на Windows VM: откат к снимку clean (если не задан REUSE_VM_IP),
-# деплой AnnaApp.exe + anna.exe + anna-chrome-host.exe + win-verify.ps1,
+# деплой Anna.exe + bin/anna.exe + anna-chrome-host.exe + win-verify.ps1,
 # запуск e2e проверки через cua-driver и выгрузка скриншотов в .build/vm/.
 set -euo pipefail
 
@@ -19,7 +19,8 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 vm_ssh() {
   local user=$1 ip=$2; shift 2
   ssh -n -q -T -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
-    -o UserKnownHostsFile="$STATE/known_hosts" -o ConnectTimeout=5 "$user@$ip" "$@"
+    -o UserKnownHostsFile="$STATE/known_hosts" -o ConnectTimeout=5 \
+    -o ServerAliveInterval=15 -o ServerAliveCountMax=3 "$user@$ip" "$@"
 }
 
 vm_scp() {
@@ -87,7 +88,7 @@ if [ "${SKIP_BUILD:-0}" != 1 ]; then
   (cd "$ROOT" && cargo xwin build --release --target x86_64-pc-windows-msvc --bins)
 fi
 
-for bin in AnnaApp.exe anna.exe anna-chrome-host.exe; do
+for bin in anna-win.exe anna.exe anna-chrome-host.exe; do
   [ -f "$TARGET_DIR/$bin" ] || die "нет $TARGET_DIR/$bin"
 done
 
@@ -118,9 +119,9 @@ if [ -z "$ip" ]; then
 fi
 
 say "Копирование бинарников и скрипта проверки на $ip..."
-vm_ssh "$user" "$ip" "Stop-Process -Name AnnaApp,notepad -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force -Path 'C:\\Users\\$user\\Anna' | Out-Null; exit 0"
-vm_scp "$TARGET_DIR/AnnaApp.exe" "$user@$ip:C:/Users/$user/Anna/AnnaApp.exe"
-vm_scp "$TARGET_DIR/anna.exe" "$user@$ip:C:/Users/$user/Anna/anna.exe"
+vm_ssh "$user" "$ip" "Stop-Process -Name Anna,charmap -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Force -Path 'C:\\Users\\$user\\Anna\\bin' | Out-Null; exit 0"
+vm_scp "$TARGET_DIR/anna-win.exe" "$user@$ip:C:/Users/$user/Anna/Anna.exe"
+vm_scp "$TARGET_DIR/anna.exe" "$user@$ip:C:/Users/$user/Anna/bin/anna.exe"
 vm_scp "$TARGET_DIR/anna-chrome-host.exe" "$user@$ip:C:/Users/$user/Anna/anna-chrome-host.exe"
 vm_scp "$ROOT/scripts/vm/win-verify.ps1" "$user@$ip:C:/Users/$user/Anna/win-verify.ps1"
 

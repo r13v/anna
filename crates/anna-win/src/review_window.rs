@@ -5,10 +5,11 @@ use std::path::PathBuf;
 
 use anna_core::{Note, PreviewCrop, render_preview_crop};
 use uuid::Uuid;
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, HBRUSH, HDC, HFONT,
-    InvalidateRect, PAINTSTRUCT, SetBkColor, SetTextColor,
+    InvalidateRect, PAINTSTRUCT, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow,
+    SetBkColor, SetTextColor,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
@@ -24,20 +25,21 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, ES_WANTRETURN, GetClientRect, GetWindowTextLengthW,
     GetWindowTextW, HICON, HMENU, ICON_BIG, ICON_SMALL, MB_ICONWARNING, MB_OKCANCEL, MessageBoxW,
     MoveWindow, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOW, SendMessageW, SetForegroundWindow,
-    SetWindowTextW, ShowWindow, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORSTATIC,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_NOTIFY, WM_PAINT, WM_SETFONT, WM_SETICON, WM_SIZE,
-    WNDCLASSW, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    SetWindowTextW, ShowWindow, WINDOW_STYLE, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN,
+    WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_NOTIFY, WM_PAINT,
+    WM_SETFONT, WM_SETICON, WM_SETTINGCHANGE, WM_SIZE, WNDCLASSW, WS_BORDER, WS_CHILD,
+    WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::PCWSTR;
 
 use crate::capture::draw_rgba_fitted;
 use crate::icon::{IconPhase, create_hicon};
+use crate::theme::{
+    ThemePalette, apply_control_theme, apply_listview_theme, apply_window_dark_mode,
+};
 use crate::win_util::{
     create_heading_font, create_ui_font, rect_height, rect_width, scale_px, wide, window_dpi,
 };
-
-const WINDOW_BG: COLORREF = COLORREF(0x00F9_F9F9);
-const TEXT_PRIMARY: COLORREF = COLORREF(0x001A_1A1A);
 
 const ID_BTN_NEW_SESSION: usize = 301;
 const ID_BTN_COPY: usize = 302;
@@ -45,8 +47,9 @@ const ID_BTN_DELETE: usize = 303;
 const ID_LIST_NOTES: usize = 304;
 const ID_EDIT_COMMENT: usize = 305;
 const ID_BTN_SELECT_ELEMENT: usize = 306;
+const ID_BTN_SELECT_AREA: usize = 307;
 
-const MIN_WIDTH: i32 = 620;
+const MIN_WIDTH: i32 = 720;
 const MIN_HEIGHT: i32 = 480;
 const HEADER_H: i32 = 46;
 const STATUS_H: i32 = 26;
@@ -58,6 +61,7 @@ const LVIS_CHECKED: u32 = 2 << 12;
 #[derive(Debug, Clone)]
 pub enum ReviewAction {
     SelectElement,
+    SelectArea,
     NewSession,
     CopyForAgent(Option<HashSet<Uuid>>),
     SelectNote(Uuid),
@@ -69,6 +73,7 @@ struct WindowControls {
     hwnd: HWND,
     header_label: HWND,
     btn_select_element: HWND,
+    btn_select_area: HWND,
     btn_new_session: HWND,
     btn_copy: HWND,
     list_view: HWND,
@@ -88,13 +93,24 @@ struct ReviewUiState {
     notify_hwnd: HWND,
     msg_action: u32,
     controls: WindowControls,
+    palette: ThemePalette,
     bg_brush: HBRUSH,
+    surface_brush: HBRUSH,
     notes: Vec<Note>,
     selected: Option<Uuid>,
     excluded: HashSet<Uuid>,
     preview: Option<PreviewCrop>,
     suppress_events: bool,
     pending_actions: Vec<ReviewAction>,
+}
+
+impl Drop for ReviewUiState {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DeleteObject(self.bg_brush.into());
+            let _ = DeleteObject(self.surface_brush.into());
+        }
+    }
 }
 
 thread_local! {
@@ -105,7 +121,6 @@ pub struct ReviewWindow {
     hwnd: HWND,
     font: HFONT,
     heading_font: HFONT,
-    bg_brush: HBRUSH,
     icon_small: Option<HICON>,
     icon_big: Option<HICON>,
 }
@@ -135,7 +150,9 @@ impl ReviewWindow {
             let _ = RegisterClassW(&preview_wc);
         }
 
-        let bg_brush = unsafe { CreateSolidBrush(WINDOW_BG) };
+        let palette = ThemePalette::current();
+        let bg_brush = unsafe { CreateSolidBrush(palette.bg) };
+        let surface_brush = unsafe { CreateSolidBrush(palette.surface) };
         let class_name = wide("AnnaReviewWindowClass");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(review_wnd_proc),
@@ -214,6 +231,13 @@ impl ReviewWindow {
             0,
             ID_BTN_SELECT_ELEMENT,
         )?;
+        let btn_select_area = make_child(
+            &btn_cls,
+            "Select Area",
+            WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            0,
+            ID_BTN_SELECT_AREA,
+        )?;
         let btn_new_session = make_child(
             &btn_cls,
             "New Session...",
@@ -238,8 +262,7 @@ impl ReviewWindow {
                     | WS_VISIBLE
                     | WS_TABSTOP
                     | WINDOW_STYLE(
-                        (LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER)
-                            as u32,
+                        LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER,
                     ),
                 0,
                 0,
@@ -319,6 +342,7 @@ impl ReviewWindow {
             hwnd,
             header_label,
             btn_select_element,
+            btn_select_area,
             btn_new_session,
             btn_copy,
             list_view,
@@ -335,12 +359,15 @@ impl ReviewWindow {
         };
 
         set_detail_visible(&controls, false);
+        apply_controls_theme(&controls, palette);
         REVIEW_UI.with(|cell| {
             *cell.borrow_mut() = Some(ReviewUiState {
                 notify_hwnd,
                 msg_action,
                 controls,
+                palette,
                 bg_brush,
+                surface_brush,
                 notes: Vec::new(),
                 selected: None,
                 excluded: HashSet::new(),
@@ -377,7 +404,6 @@ impl ReviewWindow {
             hwnd,
             font,
             heading_font,
-            bg_brush,
             icon_small,
             icon_big,
         })
@@ -532,7 +558,6 @@ impl Drop for ReviewWindow {
             let _ = DestroyWindow(self.hwnd);
             let _ = DeleteObject(self.font.into());
             let _ = DeleteObject(self.heading_font.into());
-            let _ = DeleteObject(self.bg_brush.into());
             if let Some(icon) = self.icon_small.take() {
                 let _ = windows::Win32::UI::WindowsAndMessaging::DestroyIcon(icon);
             }
@@ -541,6 +566,52 @@ impl Drop for ReviewWindow {
             }
         }
     }
+}
+
+fn apply_controls_theme(c: &WindowControls, palette: ThemePalette) {
+    apply_window_dark_mode(c.hwnd, palette.dark);
+    apply_listview_theme(c.list_view, palette);
+    for ctrl in [
+        c.btn_select_element,
+        c.btn_select_area,
+        c.btn_new_session,
+        c.btn_copy,
+        c.btn_delete,
+        c.comment_edit,
+        c.context_edit,
+    ] {
+        apply_control_theme(ctrl, palette.dark);
+    }
+}
+
+fn refresh_theme() {
+    let next = ThemePalette::current();
+    REVIEW_UI.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if state.palette == next {
+            return;
+        }
+
+        unsafe {
+            let _ = DeleteObject(state.bg_brush.into());
+            let _ = DeleteObject(state.surface_brush.into());
+            state.bg_brush = CreateSolidBrush(next.bg);
+            state.surface_brush = CreateSolidBrush(next.surface);
+        }
+        state.palette = next;
+        apply_controls_theme(&state.controls, next);
+        unsafe {
+            let _ = RedrawWindow(
+                Some(state.controls.hwnd),
+                None,
+                None,
+                RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+            );
+        }
+    });
 }
 
 fn update_detail_pane(state: &mut ReviewUiState, image_path_for: &impl Fn(Uuid) -> PathBuf) {
@@ -644,7 +715,8 @@ fn layout_controls() {
 
         unsafe {
             let _ = MoveWindow(c.header_label, s(14), s(14), s(140), s(22), true);
-            let _ = MoveWindow(c.btn_select_element, w - s(412), s(9), s(116), s(28), true);
+            let _ = MoveWindow(c.btn_select_element, w - s(516), s(9), s(112), s(28), true);
+            let _ = MoveWindow(c.btn_select_area, w - s(396), s(9), s(100), s(28), true);
             let _ = MoveWindow(c.btn_new_session, w - s(288), s(9), s(116), s(28), true);
             let _ = MoveWindow(c.btn_copy, w - s(164), s(9), s(152), s(28), true);
 
@@ -719,15 +791,60 @@ unsafe extern "system" fn review_wnd_proc(
         }
         WM_CTLCOLORSTATIC => {
             let hdc = HDC(wparam.0 as *mut _);
-            unsafe {
-                SetBkColor(hdc, WINDOW_BG);
-                SetTextColor(hdc, TEXT_PRIMARY);
+            let child = HWND(lparam.0 as *mut _);
+            let styled = REVIEW_UI.with(|c| {
+                c.borrow().as_ref().map(|s| {
+                    let is_readonly_edit = child == s.controls.context_edit;
+                    let bg = if is_readonly_edit {
+                        s.palette.surface
+                    } else {
+                        s.palette.bg
+                    };
+                    let brush = if is_readonly_edit {
+                        s.surface_brush
+                    } else {
+                        s.bg_brush
+                    };
+                    (bg, s.palette.text, brush)
+                })
+            });
+            if let Some((bg, text, brush)) = styled {
+                unsafe {
+                    SetBkColor(hdc, bg);
+                    SetTextColor(hdc, text);
+                }
+
+                return LRESULT(brush.0 as isize);
             }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_CTLCOLOREDIT => {
+            let hdc = HDC(wparam.0 as *mut _);
+            let styled = REVIEW_UI.with(|c| {
+                c.borrow()
+                    .as_ref()
+                    .map(|s| (s.palette.surface, s.palette.text, s.surface_brush))
+            });
+            if let Some((bg, text, brush)) = styled {
+                unsafe {
+                    SetBkColor(hdc, bg);
+                    SetTextColor(hdc, text);
+                }
+
+                return LRESULT(brush.0 as isize);
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_CTLCOLORBTN => {
             let brush = REVIEW_UI.with(|c| c.borrow().as_ref().map(|s| s.bg_brush));
             if let Some(b) = brush {
                 return LRESULT(b.0 as isize);
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
+        WM_SETTINGCHANGE => {
+            refresh_theme();
+            LRESULT(0)
         }
         WM_GETMINMAXINFO => {
             let dpi = window_dpi(hwnd);
@@ -758,6 +875,10 @@ unsafe extern "system" fn review_wnd_proc(
 
             if id == ID_BTN_SELECT_ELEMENT {
                 push_action(ReviewAction::SelectElement);
+                return LRESULT(0);
+            }
+            if id == ID_BTN_SELECT_AREA {
+                push_action(ReviewAction::SelectArea);
                 return LRESULT(0);
             }
             if id == ID_BTN_NEW_SESSION {
@@ -883,8 +1004,11 @@ unsafe extern "system" fn preview_wnd_proc(
             let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
             let mut rc = RECT::default();
             let _ = unsafe { GetClientRect(hwnd, &mut rc) };
+            let preview_bg = REVIEW_UI
+                .with(|c| c.borrow().as_ref().map(|s| s.palette.preview_bg))
+                .unwrap_or(ThemePalette::light().preview_bg);
             unsafe {
-                let bg = CreateSolidBrush(COLORREF(0x00F2_F2F2));
+                let bg = CreateSolidBrush(preview_bg);
                 FillRect(hdc, &rc, bg);
                 let _ = DeleteObject(bg.into());
             }

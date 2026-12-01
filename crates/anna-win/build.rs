@@ -13,10 +13,14 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
     println!("cargo:rustc-link-arg-bins=/MANIFESTINPUT:{}", manifest.display());
 
-    let rc_file = manifest_dir.join("anna.rc");
-    let ico_file = manifest_dir.join("anna.ico");
-    println!("cargo:rerun-if-changed={}", rc_file.display());
-    println!("cargo:rerun-if-changed={}", ico_file.display());
+    for asset in [
+        "anna.rc",
+        "anna.ico",
+        "anna-starting.ico",
+        "anna-selecting.ico",
+    ] {
+        println!("cargo:rerun-if-changed={}", manifest_dir.join(asset).display());
+    }
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let res_file = out_dir.join("anna.res");
@@ -27,7 +31,7 @@ fn main() {
         .arg("--")
         .arg("anna.rc")
         .status()
-        .expect("llvm-rc must be available to embed AnnaApp.exe icon");
+        .expect("llvm-rc must be available to embed Anna.exe icon resources");
     assert!(status.success(), "llvm-rc failed compiling anna.rc");
     println!("cargo:rustc-link-arg-bins={}", res_file.display());
 }

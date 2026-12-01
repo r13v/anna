@@ -55,7 +55,7 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
- "tiny-skia",
+ "sha2",
  "uuid",
  "windows",
 ]

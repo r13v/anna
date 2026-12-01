@@ -21,11 +21,12 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DestroyWindow, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, FindWindowW, GetCursorPos,
-    GetForegroundWindow, GetMessageW, HICON, IsWindow, KillTimer, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TrackPopupMenu, TranslateMessage, WINEVENT_OUTOFCONTEXT,
-    WM_APP, WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL,
-    WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
+    GetForegroundWindow, GetMessageW, HICON, IDYES, IsWindow, KillTimer, MB_ICONERROR,
+    MB_ICONINFORMATION, MB_OK, MB_YESNO, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, MessageBoxW,
+    PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer, TPM_BOTTOMALIGN,
+    TPM_LEFTALIGN, TrackPopupMenu, TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_APP, WM_COMMAND,
+    WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_TIMER,
+    WNDCLASSW, WS_OVERLAPPED,
 };
 use windows::core::PCWSTR;
 
@@ -34,6 +35,10 @@ use crate::icon::{IconPhase, create_hicon};
 use crate::panels::{CommentPanel, NoteUndoPanel};
 use crate::picker::{NativePicker, NativeTarget, RegionPicker, TargetOutline};
 use crate::review_window::{ReviewAction, ReviewWindow};
+use crate::updater::{
+    CURRENT_VERSION, UpdateOutcome, check_in_background, install_in_background, take_check_event,
+    take_install_result,
+};
 use crate::win_util::{
     copy_text_to_clipboard, friendly_app_name, is_chrome_exe, process_exe_name, wide,
     window_process_id,
@@ -49,6 +54,8 @@ const WM_REVIEW_ACTION: u32 = WM_APP + 7;
 const WM_CHROME_EVENT: u32 = WM_APP + 8;
 const WM_SHOW_REVIEW: u32 = WM_APP + 9;
 const WM_SELECT_ELEMENT: u32 = WM_APP + 10;
+const WM_UPDATE_CHECK: u32 = WM_APP + 11;
+const WM_UPDATE_INSTALL: u32 = WM_APP + 12;
 
 const HOTKEY_ID: i32 = 1;
 
@@ -69,7 +76,8 @@ const MENU_OPEN: usize = 1001;
 const MENU_COPY: usize = 1002;
 const MENU_SELECT_ELEMENT: usize = 1003;
 const MENU_SELECT_AREA: usize = 1004;
-const MENU_QUIT: usize = 1005;
+const MENU_CHECK_UPDATES: usize = 1005;
+const MENU_QUIT: usize = 1006;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SelectionMode {
@@ -284,6 +292,8 @@ pub fn run(open_on_start: bool, select_element_on_start: bool) -> Result<(), Str
         with_app(|app| app.toggle_selection(SelectionMode::Element));
     }
 
+    check_in_background(hwnd, WM_UPDATE_CHECK, false);
+
     let mut msg = MSG::default();
     unsafe {
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -444,6 +454,7 @@ impl AppState {
         unsafe {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         }
+        add(MF_STRING, MENU_CHECK_UPDATES, "Check for Updates...");
         add(MF_STRING, MENU_QUIT, "Quit Anna");
 
         let mut pt = POINT::default();
@@ -867,6 +878,7 @@ impl AppState {
         for action in ReviewWindow::take_actions() {
             match action {
                 ReviewAction::SelectElement => self.toggle_selection(SelectionMode::Element),
+                ReviewAction::SelectArea => self.toggle_selection(SelectionMode::Region),
                 ReviewAction::NewSession => self.new_session(),
                 ReviewAction::CopyForAgent(sel) => self.copy_for_agent(sel),
                 ReviewAction::SelectNote(id) => {
@@ -876,6 +888,86 @@ impl AppState {
                 ReviewAction::EditComment(id, text) => self.edit_note(id, text),
                 ReviewAction::DeleteNote(id) => {
                     self.delete_note(id);
+                }
+            }
+        }
+    }
+
+    fn handle_update_check(&mut self) {
+        let Some(event) = take_check_event() else {
+            return;
+        };
+
+        let title = wide("Anna Update");
+        match event.outcome {
+            UpdateOutcome::Available(info) => {
+                let msg = wide(&format!(
+                    "Anna v{} is available (you have v{CURRENT_VERSION}).\n\nDownload and install now?",
+                    info.version
+                ));
+                let choice = unsafe {
+                    MessageBoxW(
+                        Some(self.hwnd),
+                        PCWSTR(msg.as_ptr()),
+                        PCWSTR(title.as_ptr()),
+                        MB_YESNO | MB_ICONINFORMATION,
+                    )
+                };
+                if choice != IDYES {
+                    return;
+                }
+
+                self.status = format!("Downloading Anna v{}...", info.version);
+                self.sync_review_window();
+                install_in_background(info, self.hwnd, WM_UPDATE_INSTALL);
+            }
+            UpdateOutcome::UpToDate if event.manual => {
+                let msg = wide(&format!("Anna v{CURRENT_VERSION} is up to date."));
+                unsafe {
+                    MessageBoxW(
+                        Some(self.hwnd),
+                        PCWSTR(msg.as_ptr()),
+                        PCWSTR(title.as_ptr()),
+                        MB_OK | MB_ICONINFORMATION,
+                    );
+                }
+            }
+            UpdateOutcome::Error(err) if event.manual => {
+                let msg = wide(&format!("Could not check for updates: {err}"));
+                unsafe {
+                    MessageBoxW(
+                        Some(self.hwnd),
+                        PCWSTR(msg.as_ptr()),
+                        PCWSTR(title.as_ptr()),
+                        MB_OK | MB_ICONERROR,
+                    );
+                }
+            }
+            UpdateOutcome::UpToDate | UpdateOutcome::Error(_) => {}
+        }
+    }
+
+    fn handle_update_install(&mut self) {
+        let Some(result) = take_install_result() else {
+            return;
+        };
+
+        match result {
+            Ok(()) => unsafe {
+                let _ = DestroyWindow(self.hwnd);
+            },
+            Err(err) => {
+                self.status = format!("Update failed: {err}");
+                self.sync_review_window();
+                let title = wide("Anna Update");
+                let err_w = wide(&format!("Update failed: {err}"));
+                unsafe {
+                    MessageBoxW(
+                        Some(self.hwnd),
+                        PCWSTR(err_w.as_ptr()),
+                        PCWSTR(title.as_ptr()),
+                        MB_OK | MB_ICONERROR,
+                    );
                 }
             }
         }
@@ -974,6 +1066,7 @@ unsafe extern "system" fn main_wnd_proc(
                     with_app(|app| app.toggle_selection(SelectionMode::Element));
                 }
                 MENU_SELECT_AREA => with_app(|app| app.toggle_selection(SelectionMode::Region)),
+                MENU_CHECK_UPDATES => check_in_background(hwnd, WM_UPDATE_CHECK, true),
                 MENU_QUIT => unsafe {
                     let _ = DestroyWindow(hwnd);
                 },
@@ -1057,6 +1150,14 @@ unsafe extern "system" fn main_wnd_proc(
             with_app(|app| app.toggle_selection(SelectionMode::Element));
             LRESULT(0)
         }
+        WM_UPDATE_CHECK => {
+            with_app(|app| app.handle_update_check());
+            LRESULT(0)
+        }
+        WM_UPDATE_INSTALL => {
+            with_app(|app| app.handle_update_install());
+            LRESULT(0)
+        }
         WM_DESTROY => {
             unsafe { PostQuitMessage(0) };
             LRESULT(0)
@@ -1066,16 +1167,16 @@ unsafe extern "system" fn main_wnd_proc(
 }
 
 fn add_tray_icon(hwnd: HWND, icon: Option<HICON>, phase: SelectionPhase) {
-    let mut nid = make_nid(hwnd, icon, phase);
+    let nid = make_nid(hwnd, icon, phase);
     unsafe {
-        let _ = Shell_NotifyIconW(NIM_ADD, &mut nid);
+        let _ = Shell_NotifyIconW(NIM_ADD, &nid);
     }
 }
 
 fn update_tray_icon(hwnd: HWND, icon: Option<HICON>, phase: SelectionPhase) {
-    let mut nid = make_nid(hwnd, icon, phase);
+    let nid = make_nid(hwnd, icon, phase);
     unsafe {
-        let _ = Shell_NotifyIconW(NIM_MODIFY, &mut nid);
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
     }
 }
 

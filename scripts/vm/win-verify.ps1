@@ -33,30 +33,47 @@ for ($i = 1; $i -le 30; $i++) {
 if (-not $ready) { throw "cua-driver daemon did not become ready" }
 Start-Sleep -Seconds 5
 
-function Launch-App([string]$Path) {
-    for ($try = 1; $try -le 2; $try++) {
-        try {
-            return (Call-Cua "launch_app" @{ path = $Path })
-        } catch {
-            if ($try -eq 2) { throw }
-            Start-Sleep -Seconds 5
+function Launch-App([string]$Path, [string]$ProcName) {
+    Unblock-File -Path $Path -ErrorAction SilentlyContinue
+    $before = @(Get-Process -Name $ProcName -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+    $taskName = "AnnaVerify_" + [guid]::NewGuid().ToString("N").Substring(0, 8)
+    & schtasks.exe /create /tn $taskName /tr "`"$Path`"" /sc ONCE /st 00:00 /it /f | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "schtasks /create failed for $Path ($LASTEXITCODE)"
+    }
+    try {
+        & schtasks.exe /run /tn $taskName | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "schtasks /run failed for $Path ($LASTEXITCODE)"
         }
+        for ($i = 1; $i -le 60; $i++) {
+            $proc = Get-Process -Name $ProcName -ErrorAction SilentlyContinue |
+                Where-Object { $before -notcontains $_.Id } |
+                Select-Object -First 1
+            if ($null -ne $proc) {
+                return @{ pid = [int]$proc.Id }
+            }
+            Start-Sleep -Milliseconds 500
+        }
+        throw "Process $ProcName ($Path) did not start within 30s"
+    } finally {
+        & schtasks.exe /delete /tn $taskName /f 2>$null | Out-Null
     }
 }
 
 Write-Host "=== 1. Clean state & verify CLI --help ==="
-Stop-Process -Name AnnaApp, winver -Force -ErrorAction SilentlyContinue
+Stop-Process -Name Anna, charmap -Force -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\Anna"
-$helpOut = (& "$AnnaDir\anna.exe" --help 2>&1 | Out-String).Trim()
+$helpOut = (& "$AnnaDir\bin\anna.exe" --help 2>&1 | Out-String).Trim()
 Write-Host "CLI --help: $helpOut"
 if ($helpOut -notlike "*Usage: anna get <export-id>*") {
     throw "Unexpected --help output: $helpOut"
 }
 
-Write-Host "=== 2. Launch AnnaApp.exe and inspect Review window ==="
-$launch = Launch-App "$AnnaDir\AnnaApp.exe"
+Write-Host "=== 2. Launch Anna.exe and inspect Review window ==="
+$launch = Launch-App "$AnnaDir\Anna.exe" "Anna"
 $annaPid = [int]$launch.pid
-Write-Host "AnnaApp pid=$annaPid"
+Write-Host "Anna pid=$annaPid"
 
 $winId = $null
 for ($i = 1; $i -le 20; $i++) {
@@ -77,20 +94,31 @@ $emptyState = Call-Cua "get_window_state" @{
 }
 Write-Host "Review tree (empty):"
 Write-Host $emptyState.tree_markdown
+if ($emptyState.tree_markdown -notlike "*Select Area*") {
+    throw "Select Area button missing from Review window"
+}
 Write-Host "Review window verified"
 
 Write-Host "=== 3. Verify single-instance ==="
-try { Call-Cua "launch_app" @{ path = "$AnnaDir\AnnaApp.exe" } | Out-Null } catch {}
-for ($i = 1; $i -le 10; $i++) {
-    $procs = @(Get-Process -Name AnnaApp -ErrorAction SilentlyContinue)
-    if ($procs.Count -eq 1) { break }
+$dupTask = "AnnaVerifyDup_" + [guid]::NewGuid().ToString("N").Substring(0, 8)
+& schtasks.exe /create /tn $dupTask /tr "`"$AnnaDir\Anna.exe`"" /sc ONCE /st 00:00 /it /f 2>$null | Out-Null
+& schtasks.exe /run /tn $dupTask 2>$null | Out-Null
+Start-Sleep -Seconds 2
+$count = 0
+for ($i = 1; $i -le 20; $i++) {
+    $procs = @(Get-Process -Name Anna -ErrorAction SilentlyContinue)
+    $count = $procs.Count
+    if ($count -eq 1) { break }
     Start-Sleep -Milliseconds 500
 }
-$count = $procs.Count
-Write-Host "AnnaApp process count: $count"
+& schtasks.exe /delete /tn $dupTask /f 2>$null | Out-Null
+Write-Host "Anna process count: $count"
+if ($count -ne 1) {
+    throw "Expected single Anna instance, found $count"
+}
 
-Write-Host "=== 4. Launch winver.exe, click Select Element in Review, capture element, add note ==="
-$target = Launch-App "C:\Windows\System32\winver.exe"
+Write-Host "=== 4. Launch charmap.exe, click Select Element in Review, capture element, add note ==="
+$target = Launch-App "C:\Windows\System32\charmap.exe" "charmap"
 $targetPid = [int]$target.pid
 $targetWinId = $null
 for ($i = 1; $i -le 20; $i++) {
@@ -99,7 +127,7 @@ for ($i = 1; $i -le 20; $i++) {
     if ($null -ne $win) { $targetWinId = [int]$win.window_id; break }
     Start-Sleep -Milliseconds 500
 }
-if ($null -eq $targetWinId) { throw "Target window (winver) did not appear" }
+if ($null -eq $targetWinId) { throw "Target window (charmap) did not appear" }
 Start-Sleep -Seconds 1
 
 $targetState = Call-Cua "get_window_state" @{
@@ -121,7 +149,7 @@ if ($selMatch.Success) {
     Call-Cua "click" @{ pid = $annaPid; window_id = $winId; element_token = $selToken } | Out-Null
 } else {
     $winW = if ($null -ne $preSelect.window.bounds.width) { [int]$preSelect.window.bounds.width } else { 820 }
-    Call-Cua "click" @{ pid = $annaPid; window_id = $winId; x = ($winW - 360); y = 55 } | Out-Null
+    Call-Cua "click" @{ pid = $annaPid; window_id = $winId; x = ($winW - 460); y = 55 } | Out-Null
 }
 Start-Sleep -Seconds 1
 Call-Cua "click" @{ scope = "desktop"; x = $clickX; y = $clickY } | Out-Null
@@ -175,7 +203,7 @@ if ($match.Success) {
 Start-Sleep -Seconds 1
 
 Write-Host "=== 6. Verify anna.exe get 1 ==="
-$exportMd = (& "$AnnaDir\anna.exe" get 1 2>&1 | Out-String)
+$exportMd = (& "$AnnaDir\bin\anna.exe" get 1 2>&1 | Out-String)
 Write-Host $exportMd
 if ($exportMd -notlike "*Windows VM native capture check*") {
     throw "Export markdown missing note text"
@@ -187,5 +215,5 @@ if (-not (Test-Path "$env:LOCALAPPDATA\Anna\Exports\1\1.png")) {
     throw "Annotated PNG not found at $env:LOCALAPPDATA\Anna\Exports\1\1.png"
 }
 
-Stop-Process -Name AnnaApp, winver -Force -ErrorAction SilentlyContinue
+Stop-Process -Name Anna, charmap -Force -ErrorAction SilentlyContinue
 Write-Host "ALL WINDOWS VM CHECKS PASSED"
