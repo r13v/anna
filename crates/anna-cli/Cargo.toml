@@ -1,0 +1,12 @@
+[package]
+name = "anna-cli"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "anna"
+path = "src/main.rs"
+
+[dependencies]
+anna-core = { path = "../anna-core" }

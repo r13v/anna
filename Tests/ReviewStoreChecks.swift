@@ -5,7 +5,36 @@ import UniformTypeIdentifiers
 
 @main
 struct ReviewStoreChecks {
+    static func cliGet(_ cli: String, root: URL, id: String) throws -> String {
+        let process = Process()
+        process.executableURL = URL(filePath: cli)
+        process.arguments = ["get", id]
+        var env = ProcessInfo.processInfo.environment
+        env["ANNA_STORE_ROOT"] = root.path(percentEncoded: false)
+        process.environment = env
+        let stdout = Pipe()
+        let stderr = Pipe()
+        process.standardOutput = stdout
+        process.standardError = stderr
+        try process.run()
+        process.waitUntilExit()
+        let out = String(bytes: stdout.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        let err = String(bytes: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+        if process.terminationStatus != 0 {
+            let trimmed = err.trimmingCharacters(in: .whitespacesAndNewlines)
+            let prefix = "anna: "
+            let message = trimmed.hasPrefix(prefix) ? String(trimmed.dropFirst(prefix.count)) : trimmed
+            throw AnnaError.message(message)
+        }
+
+        return out
+    }
+
     static func main() throws {
+        guard CommandLine.arguments.count == 2 else {
+            fatalError("Pass the path to the Rust anna CLI binary.")
+        }
+        let cli = CommandLine.arguments[1]
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
@@ -30,7 +59,7 @@ struct ReviewStoreChecks {
         precondition(draft.map(\.id) == [first.id, second.id])
         let original = try store.export(draft.map { ($0, png) })
         precondition(original == "1")
-        let before = try store.get(ExportID(argument: original)!)
+        let before = try cliGet(cli, root: root, id: original)
         precondition(before.contains("## Note 1\n\nFirst note"))
         precondition(before.contains("## Note 2\n\nSecond note"))
         precondition(before.contains("- Application: Safari") && before.contains("- Application: Google Chrome"))
@@ -55,11 +84,11 @@ struct ReviewStoreChecks {
         try store.saveDraft([first])
         let edited = try store.export([(first, png)])
         precondition(edited == "2")
-        let after = try store.get(ExportID(argument: edited)!)
-        let unchanged = try store.get(ExportID(argument: original)!)
+        let after = try cliGet(cli, root: root, id: edited)
+        let unchanged = try cliGet(cli, root: root, id: original)
         precondition(after.contains("Revised note") && before == unchanged)
         do {
-            _ = try store.get(ExportID(argument: "999")!)
+            _ = try cliGet(cli, root: root, id: "999")
             fatalError("Unknown ID was accepted")
         } catch AnnaError.message(let message) {
             precondition(message.hasPrefix("Export not found"))
@@ -77,7 +106,7 @@ struct ReviewStoreChecks {
         let legacy = UUID()
         let legacyFolder = exports.appending(path: legacy.uuidString.lowercased())
         try FileManager.default.copyItem(at: exports.appending(path: edited), to: legacyFolder)
-        let legacyMarkdown = try store.get(ExportID(argument: legacy.uuidString)!)
+        let legacyMarkdown = try cliGet(cli, root: root, id: legacy.uuidString)
         precondition(legacyMarkdown == after)
         precondition(ExportID(argument: "../2") == nil && ExportID(argument: "0") == nil)
 
@@ -85,7 +114,7 @@ struct ReviewStoreChecks {
         try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -8 * 86_400)],
                                               ofItemAtPath: oldFolder.path)
         do {
-            _ = try store.get(ExportID(argument: original)!)
+            _ = try cliGet(cli, root: root, id: original)
             fatalError("Expired export was returned")
         } catch AnnaError.message(let message) {
             precondition(message.hasPrefix("Export expired"))
@@ -101,7 +130,7 @@ struct ReviewStoreChecks {
         let subset = try store.export([(second, png)])
         let renumbered = try Data(contentsOf: root.appending(path: "Exports/\(subset)/1.png"))
         precondition(renumbered != secondImage)
-        try checkRemoveAndReset(store, notes: draft, png: png, keeps: subset)
+        try checkRemoveAndReset(store, cli: cli, notes: draft, png: png, keeps: subset)
         try checkUnreadableDraft(root: root, png: png, capture: capture)
         print("Draft files, unreadable drafts, reset, ordered and repeated exports, PNG markup, numeric IDs, "
               + "legacy UUIDs and expiry passed.")
@@ -114,7 +143,9 @@ struct ReviewStoreChecks {
         precondition(noteList.range(of: png.prefix(8)) == nil, "The note list must not embed screenshots")
     }
 
-    static func checkRemoveAndReset(_ store: ReviewStore, notes: [Note], png: Data, keeps export: String) throws {
+    static func checkRemoveAndReset(
+        _ store: ReviewStore, cli: String, notes: [Note], png: Data, keeps export: String
+    ) throws {
         let (first, second) = (notes[0], notes[1])
         let remaining = try store.remove(first.id, from: notes)
         precondition(remaining.map(\.id) == [second.id])
@@ -126,7 +157,7 @@ struct ReviewStoreChecks {
         let reset = try store.readDraft()
         precondition(reset.notes.isEmpty)
         precondition(!FileManager.default.fileExists(atPath: store.imageURL(for: second.id).path))
-        let retained = try store.get(ExportID(argument: export)!)
+        let retained = try cliGet(cli, root: store.root, id: export)
         precondition(retained.contains("Second note"))
         let afterReset = try store.export([(second, png)])
         precondition(afterReset == export, "An export must not need the draft files")

@@ -225,19 +225,6 @@ struct ReviewStore {
         return exportID
     }
 
-    func get(_ id: ExportID) throws -> String {
-        let cutoff = Date().addingTimeInterval(-Self.retention)
-        let folder = exports.appending(path: id.value)
-        do {
-            if try exportDate(folder) <= cutoff {
-                throw AnnaError.message("Export expired: \(id.value)")
-            }
-            return try String(contentsOf: folder.appending(path: "Review.md"), encoding: .utf8)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
-            throw AnnaError.message("Export not found: \(id.value)")
-        }
-    }
-
     func pruneExports() throws {
         let cutoff = Date().addingTimeInterval(-Self.retention)
         _ = try withExportLock { try removeExports(olderThan: cutoff) }

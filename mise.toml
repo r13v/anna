@@ -8,12 +8,26 @@ biome = "2.5.15"
 "npm:knip" = "6.48.0"
 swiftlint = "0.65.1"
 periphery = "3.8.0"
+rust = "stable"
 
 [env]
 DEVELOPER_DIR = '{{env.DEVELOPER_DIR | default(value="/Applications/Xcode.app/Contents/Developer")}}'
 
+[tasks."rust:cli"]
+description = "Build the cross-platform Rust anna CLI"
+run = "cargo build --release -p anna-cli"
+
+[tasks."rust:clippy"]
+description = "Lint Rust crates"
+run = "cargo clippy --workspace --all-targets -- -D warnings"
+
+[tasks."rust:test"]
+description = "Run Rust core and CLI tests"
+run = "cargo test --workspace"
+
 [tasks.build]
 description = "Build Anna and its bundled tools"
+depends = ["rust:cli"]
 run = "xcodebuild -project Anna.xcodeproj -scheme Anna -configuration Debug -derivedDataPath .build/safari-local build"
 
 [tasks.biome]
@@ -38,21 +52,23 @@ run = "swiftlint lint --fix"
 
 [tasks.periphery]
 description = "Find unused Swift code in the Anna Xcode targets"
+depends = ["rust:cli"]
 run = "periphery scan --strict -- CODE_SIGNING_ALLOWED=NO"
 
 [tasks.check]
 description = "Run all linters and unused-code checks"
-depends = ["biome", "knip", "swiftlint", "periphery"]
+depends = ["biome", "knip", "swiftlint", "periphery", "rust:clippy"]
 
 [tasks.test]
-description = "Run browser, review store, Safari exchange, and Chrome bridge tests"
+description = "Run Rust, browser, review store, Safari exchange, and Chrome bridge tests"
+depends = ["rust:cli", "rust:test"]
 run = '''
 set -eu
 node --test --test-reporter=dot Tests/*background.test.js
 mkdir -p .build
 xcrun swiftc Shared/Review.swift Shared/ExportRendering.swift Tests/ReviewStoreChecks.swift \
   -o .build/review-store-checks
-.build/review-store-checks
+.build/review-store-checks target/release/anna
 xcrun swiftc Shared/Review.swift Shared/ExportRendering.swift Shared/BrowserCapture.swift \
   Shared/SafariExchange.swift Safari/SafariWebExtensionHandler.swift Tests/SafariExchangeChecks.swift \
   -o .build/safari-exchange-checks
