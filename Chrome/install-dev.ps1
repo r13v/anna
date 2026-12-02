@@ -36,12 +36,16 @@ $ConfigDir = Join-Path $env:LOCALAPPDATA "Anna\ChromeNativeMessaging"
 New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
 $HostManifestPath = Join-Path $ConfigDir "$HostName.json"
 
+$CwsExtId = "ebljpjpjbodhhiecphcbddfcoaddlhjj"
 $HostManifest = @{
     name = $HostName
     description = "Anna Chrome companion"
     path = $HostExe
     type = "stdio"
-    allowed_origins = @("chrome-extension://$ExtId/")
+    allowed_origins = @(
+        "chrome-extension://$ExtId/",
+        "chrome-extension://$CwsExtId/"
+    )
 } | ConvertTo-Json -Depth 4
 [System.IO.File]::WriteAllText($HostManifestPath, "$HostManifest`n", $Utf8NoBom)
 
