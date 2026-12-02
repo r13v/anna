@@ -34,9 +34,13 @@ name = "com.r13v.anna.chrome"
 directory = Path.home() / "Library/Application Support/Google/Chrome/NativeMessagingHosts"
 directory.mkdir(parents=True, exist_ok=True)
 destination = directory / (name + ".json")
+cws_extension_id = "ebljpjpjbodhhiecphcbddfcoaddlhjj"
 manifest = {
     "name": name, "description": "Anna Chrome companion", "path": host, "type": "stdio",
-    "allowed_origins": [f"chrome-extension://{extension_id}/"]
+    "allowed_origins": [
+        f"chrome-extension://{extension_id}/",
+        f"chrome-extension://{cws_extension_id}/",
+    ],
 }
 with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as file:
     json.dump(manifest, file, indent=2)

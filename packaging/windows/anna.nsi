@@ -20,6 +20,8 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Anna"
+!define NATIVE_HOST_NAME "com.r13v.anna.chrome"
+!define CWS_EXTENSION_ID "ebljpjpjbodhhiecphcbddfcoaddlhjj"
 !define MUI_ICON "..\..\crates\anna-win\anna.ico"
 !define MUI_UNICON "..\..\crates\anna-win\anna.ico"
 !define MUI_ABORTWARNING
@@ -67,6 +69,14 @@ Section "Anna (required)" SecCore
   SetOutPath "$INSTDIR"
   CreateShortcut "$SMPROGRAMS\Anna.lnk" "$INSTDIR\Anna.exe" "" "$INSTDIR\Anna.exe" 0
 
+  ; Register Chrome/Edge Native Messaging host for the Chrome Web Store extension.
+  CreateDirectory "$INSTDIR\ChromeNativeMessaging"
+  nsExec::ExecToStack `powershell -NoProfile -NonInteractive -Command "$$m = @{ name = '${NATIVE_HOST_NAME}'; description = 'Anna Chrome companion'; path = '$INSTDIR\anna-chrome-host.exe'; type = 'stdio'; allowed_origins = @('chrome-extension://${CWS_EXTENSION_ID}/') } | ConvertTo-Json -Depth 4; [System.IO.File]::WriteAllText('$INSTDIR\ChromeNativeMessaging\${NATIVE_HOST_NAME}.json', ($$m + [char]10), [System.Text.UTF8Encoding]::new($$false))"`
+  Pop $0
+  Pop $1
+  WriteRegStr HKCU "Software\Google\Chrome\NativeMessagingHosts\${NATIVE_HOST_NAME}" "" "$INSTDIR\ChromeNativeMessaging\${NATIVE_HOST_NAME}.json"
+  WriteRegStr HKCU "Software\Microsoft\Edge\NativeMessagingHosts\${NATIVE_HOST_NAME}" "" "$INSTDIR\ChromeNativeMessaging\${NATIVE_HOST_NAME}.json"
+
   ; Append $INSTDIR\bin to User PATH safely (force array even for single-entry PATH).
   nsExec::ExecToStack `powershell -NoProfile -NonInteractive -Command "$$bin = '$INSTDIR\bin'; $$cur = [Environment]::GetEnvironmentVariable('Path', 'User'); $$parts = @(if ($$cur) { $$cur -split ';' | Where-Object { $$_ -ne '' } }); if ($$parts -notcontains $$bin) { [Environment]::SetEnvironmentVariable('Path', (($$parts + $$bin) -join ';'), 'User') }"`
   Pop $0
@@ -94,11 +104,15 @@ Section "Uninstall"
   Delete "$INSTDIR\Anna.exe"
   Delete "$INSTDIR\anna-chrome-host.exe"
   Delete "$INSTDIR\bin\anna.exe"
+  Delete "$INSTDIR\ChromeNativeMessaging\${NATIVE_HOST_NAME}.json"
   Delete "$INSTDIR\Uninstall.exe"
+  RMDir "$INSTDIR\ChromeNativeMessaging"
   RMDir "$INSTDIR\bin"
   RMDir "$INSTDIR"
 
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Anna"
+  DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\${NATIVE_HOST_NAME}"
+  DeleteRegKey HKCU "Software\Microsoft\Edge\NativeMessagingHosts\${NATIVE_HOST_NAME}"
   DeleteRegKey HKCU "${UNINST_KEY}"
   DeleteRegKey HKCU "Software\Anna"
 
