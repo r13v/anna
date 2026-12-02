@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "anna-chrome-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anna-core",
  "windows",
@@ -27,14 +27,14 @@ dependencies = [
 
 [[package]]
 name = "anna-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anna-core",
 ]
 
 [[package]]
 name = "anna-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64",
  "chrono",
@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "anna-win"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anna-core",
  "chrono",
